@@ -122,6 +122,11 @@ export function cleanMarkdownForDisplay(
   });
   text = lines.join('\n');
 
+  // 6. Ensure signature table and horizontal rules have blank lines so GFM parses tables cleanly
+  text = text.replace(/\|\s*(---+)\s*(\|\s*[^|\n]*Mengetahui)/gi, '|\n\n$1\n\n$2');
+  text = text.replace(/([^\n])\n(\|\s*[^|\n]*Mengetahui[^|\n]*Kepala Sekolah[^|\n]*\|)/gi, '$1\n\n$2');
+  text = text.replace(/(^|\n)(---+)\s*(\|\s*[^|\n]*Mengetahui)/gi, '$1$2\n\n$3');
+
   // Collapse excessive spaces inside lines without breaking indentation or markdown line breaks
   return text.replace(/[ \t]+\n/g, '\n');
 }

@@ -175,6 +175,77 @@
   background-color: #f8fafc;
 }
 
+/* PDF-aligned borderless cover/identity table */
+.doc-prose table.identity-table {
+  margin: 0.75rem 0 1rem 0;
+}
+
+.doc-prose table.identity-table thead th,
+.doc-prose table.identity-table tbody td {
+  border: none !important;
+  background-color: transparent !important;
+  padding: 0.28rem 0.5rem 0.28rem 0;
+  font-size: 0.92rem;
+  font-family: var(--font-sans);
+  color: #0f172a;
+}
+
+.doc-prose table.identity-table thead th:first-child,
+.doc-prose table.identity-table tbody td:first-child {
+  width: 210px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.doc-prose table.identity-table thead th:last-child,
+.doc-prose table.identity-table tbody td:last-child {
+  font-weight: 500;
+}
+
+.doc-prose table.identity-table thead th:last-child::before,
+.doc-prose table.identity-table tbody td:last-child::before {
+  content: ": ";
+  font-weight: 700;
+  margin-right: 0.35rem;
+}
+
+/* PDF-aligned borderless centered 2-column TTD pengesahan */
+.doc-prose .signature-block {
+  margin-top: 2.75rem;
+  padding-top: 0.5rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem;
+  text-align: center;
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.doc-prose .signature-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #0f172a;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.doc-prose .signature-space {
+  height: 4.25rem;
+}
+
+.doc-prose .signature-name {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: #0f172a;
+}
+
+.doc-prose .signature-nip {
+  font-size: 0.88rem;
+  color: #1e293b;
+}
+
 /* Print Stylesheet for clean PDF export */
 @media print {
   @page {

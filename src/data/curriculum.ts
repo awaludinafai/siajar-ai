@@ -51,6 +51,12 @@ export const LEFT_MENUS: MenuDefinition[] = [
     shortLabel: 'Modul Ajar',
     description: 'Modul Ajar Pembelajaran Mendalam (3M, Memahami–Mengaplikasi–Merefleksi, LKPD & Asesmen).',
   },
+  {
+    id: 'materi_pembelajaran',
+    label: 'Materi Pembelajaran',
+    shortLabel: 'Materi Pembelajaran',
+    description: 'Bahan ajar & materi pembelajaran lengkap per bab/topik (peta konsep, uraian mendalam, contoh nyata, glosarium & latihan).',
+  },
 ];
 
 export function getMenuLabel(menuId: MenuSectionId): string {
@@ -500,6 +506,32 @@ export const REFINE_ACTIONS_BY_MENU: Record<MenuSectionId, RefineAction[]> = {
         'Pertajam strategi diferensiasi konten, proses, dan produk pada setiap tahap kegiatan inti serta integrasikan kearifan lokal.',
     },
   ],
+  materi_pembelajaran: [
+    {
+      id: 'perdalam_uraian',
+      label: 'Perdalam Uraian & Contoh',
+      instruction:
+        'Perdalam uraian materi pada setiap sub-bab dengan penjelasan konseptual yang lebih rinci, contoh konkret kehidupan sehari-hari, serta tabel perbandingan bila diperlukan.',
+    },
+    {
+      id: 'sederhanakan_bahasa_siswa',
+      label: 'Sederhanakan Bahasa Siswa',
+      instruction:
+        'Sederhanakan bahasa penyampaian materi agar lebih mudah dipahami langsung oleh peserta didik sesuai tingkat perkembangan usianya, dengan analogi yang akrab.',
+    },
+    {
+      id: 'tambah_studi_kasus',
+      label: 'Tambah Studi Kasus & Latihan',
+      instruction:
+        'Tambahkan studi kasus kontekstual kearifan lokal, aktivitas eksplorasi mandiri, serta perbanyak soal latihan (Pilihan Ganda & Esai) lengkap dengan kunci jawaban dan pembahasan.',
+    },
+    {
+      id: 'tambah_glosarium',
+      label: 'Lengkapi Peta Konsep & Glosarium',
+      instruction:
+        'Lengkapi dokumen materi pembelajaran dengan ringkasan peta konsep terstruktur, rangkuman poin kunci per sub-topik, dan glosarium istilah penting.',
+    },
+  ],
 };
 
 export const DEFAULT_FORM_DATA: GeneratorFormData = {
@@ -527,5 +559,10 @@ export const DEFAULT_FORM_DATA: GeneratorFormData = {
   kondisiSarana: SARANA_PRESETS[0],
   dimensiProfil: ['penalaran_kritis', 'kreativitas', 'kolaborasi', 'komunikasi'],
   namaGuru: '',
+  nipGuru: '',
+  namaKepalaSekolah: '',
+  nipKepalaSekolah: '',
+  tempatTanggalPengesahan: '',
   satuanPendidikan: '',
+  generationSpeed: 'cepat',
 };

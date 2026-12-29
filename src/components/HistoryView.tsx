@@ -6,6 +6,7 @@ import { downloadAsWordDoc } from '../utils/exportDoc';
 
 interface HistoryViewProps {
   documents: SavedDocument[];
+  userEmail: string | null;
   onOpenDocument: (doc: SavedDocument) => void;
   onDeleteDocument: (id: string) => void;
   onClearAll: () => void;
@@ -14,6 +15,7 @@ interface HistoryViewProps {
 
 export const HistoryView: React.FC<HistoryViewProps> = ({
   documents,
+  userEmail,
   onOpenDocument,
   onDeleteDocument,
   onClearAll,
@@ -62,7 +64,8 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             Riwayat Dokumen Kurikulum Tersimpan
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            Tersimpan lokal di peramban Anda. Buka kembali dokumen pada menu asalnya untuk mengedit atau mengekspor ulang.
+            Riwayat pribadi akun{' '}
+            <strong className="text-slate-900">{userEmail || 'Anda'}</strong> — hanya terlihat dan dapat dikelola saat masuk dengan akun Google ini.
           </p>
         </div>
 
@@ -111,13 +114,13 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-3">
           <h2 className="text-base font-bold text-slate-900">Belum Ada Dokumen Tersimpan</h2>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
-            Setiap perangkat ajar, analisis alokasi waktu, CP, ATP, Promes, Prota, atau Modul Ajar yang Anda hasilkan akan otomatis tersimpan di sini.
+            Setiap perangkat ajar, analisis alokasi waktu, CP, ATP, Promes, Prota, Modul Ajar, atau Materi Pembelajaran yang Anda hasilkan akan otomatis tersimpan di sini.
           </p>
           <div className="pt-2">
             <button
               type="button"
               onClick={onStartNew}
-              className="px-4 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors cursor-pointer"
+              className="px-4 py-2 text-sm font-semibold text-white bg-[#0b5ed7] hover:bg-[#0951bd] rounded-lg transition-colors cursor-pointer"
             >
               Mulai Buat Dokumen
             </button>
@@ -139,7 +142,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
             >
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums">
-                  <span className="font-sans font-semibold text-indigo-700">
+                  <span className="font-sans font-semibold text-[#0b5ed7]">
                     {getMenuLabel(doc.menuId || 'perangkat_ajar')}
                   </span>
                   <span aria-hidden="true">·</span>
@@ -162,7 +165,7 @@ export const HistoryView: React.FC<HistoryViewProps> = ({
                 <button
                   type="button"
                   onClick={() => onOpenDocument(doc)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0b5ed7] hover:bg-[#0951bd] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
                   Buka

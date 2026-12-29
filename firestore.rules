@@ -1,0 +1,446 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all (Global Safety Net)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'awaludinfadilah309@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidJenisPerangkatList(list) {
+      return list is list
+        && list.size() <= 5
+        && list.hasOnly(['analisis_cp', 'modul_ajar', 'lkpd_bahan', 'bank_soal', 'kokurikuler'])
+        && (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidDimensiList(list) {
+      return list is list
+        && list.size() <= 8
+        && list.hasOnly([
+          'keimanan',
+          'kewargaan',
+          'penalaran_kritis',
+          'kreativitas',
+          'kolaborasi',
+          'kemandirian',
+          'kesehatan',
+          'komunikasi'
+        ])
+        && (list.size() == 0 || list[0] is string);
+    }
+
+    function isValidJenjang(val) {
+      return val is string && val.size() <= 10 && val in ['PAUD', 'SD', 'SMP', 'SMA', 'SMK', 'SLB'];
+    }
+
+    function isValidSemester(val) {
+      return val is string && val.size() <= 10 && val in ['Ganjil', 'Genap'];
+    }
+
+    function isValidMenuId(val) {
+      return val is string && val.size() <= 40 && val in [
+        'perangkat_ajar',
+        'analisis_alokasi_waktu',
+        'capaian_pembelajaran',
+        'alur_tujuan_pembelajaran',
+        'program_semester',
+        'program_tahunan',
+        'modul_ajar',
+        'materi_pembelajaran'
+      ];
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'email',
+        'displayName',
+        'satuanPendidikan',
+        'namaGuru',
+        'nipGuru',
+        'namaKepalaSekolah',
+        'nipKepalaSekolah',
+        'tempatTanggalPengesahan',
+        'jenjang',
+        'fase',
+        'programKeahlian',
+        'kekhususanSlb',
+        'mataPelajaran',
+        'kelas',
+        'semester',
+        'tahunAjaran',
+        'alokasiJp',
+        'menitPerJp',
+        'jpPerMinggu',
+        'jumlahMingguSemester',
+        'mingguTidakEfektif',
+        'keteranganMingguTidakEfektif',
+        'modelPembelajaran',
+        'jenisPerangkat',
+        'dimensiProfil',
+        'kondisiSarana',
+        'kearifanLokal',
+        'karakteristikSiswa',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'email',
+        'displayName',
+        'satuanPendidikan',
+        'namaGuru',
+        'nipGuru',
+        'namaKepalaSekolah',
+        'nipKepalaSekolah',
+        'tempatTanggalPengesahan',
+        'jenjang',
+        'fase',
+        'programKeahlian',
+        'kekhususanSlb',
+        'mataPelajaran',
+        'kelas',
+        'semester',
+        'tahunAjaran',
+        'alokasiJp',
+        'menitPerJp',
+        'jpPerMinggu',
+        'jumlahMingguSemester',
+        'mingguTidakEfektif',
+        'keteranganMingguTidakEfektif',
+        'modelPembelajaran',
+        'jenisPerangkat',
+        'dimensiProfil',
+        'kondisiSarana',
+        'kearifanLokal',
+        'karakteristikSiswa',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid
+      && data.email is string && data.email.size() <= 200
+      && data.displayName is string && data.displayName.size() <= 150
+      && data.satuanPendidikan is string && data.satuanPendidikan.size() <= 200
+      && data.namaGuru is string && data.namaGuru.size() <= 150
+      && data.nipGuru is string && data.nipGuru.size() <= 60
+      && data.namaKepalaSekolah is string && data.namaKepalaSekolah.size() <= 150
+      && data.nipKepalaSekolah is string && data.nipKepalaSekolah.size() <= 60
+      && data.tempatTanggalPengesahan is string && data.tempatTanggalPengesahan.size() <= 120
+      && isValidJenjang(data.jenjang)
+      && data.fase is string && data.fase.size() <= 40
+      && data.programKeahlian is string && data.programKeahlian.size() <= 150
+      && data.kekhususanSlb is string && data.kekhususanSlb.size() <= 150
+      && data.mataPelajaran is string && data.mataPelajaran.size() <= 150
+      && data.kelas is string && data.kelas.size() <= 60
+      && isValidSemester(data.semester)
+      && data.tahunAjaran is string && data.tahunAjaran.size() <= 30
+      && data.alokasiJp is number && data.alokasiJp >= 0 && data.alokasiJp <= 100
+      && data.menitPerJp is number && data.menitPerJp >= 15 && data.menitPerJp <= 120
+      && data.jpPerMinggu is number && data.jpPerMinggu >= 1 && data.jpPerMinggu <= 40
+      && data.jumlahMingguSemester is number && data.jumlahMingguSemester >= 10 && data.jumlahMingguSemester <= 30
+      && data.mingguTidakEfektif is number && data.mingguTidakEfektif >= 0 && data.mingguTidakEfektif <= 15
+      && data.keteranganMingguTidakEfektif is string && data.keteranganMingguTidakEfektif.size() <= 400
+      && data.modelPembelajaran is string && data.modelPembelajaran.size() <= 150
+      && isValidJenisPerangkatList(data.jenisPerangkat)
+      && isValidDimensiList(data.dimensiProfil)
+      && data.kondisiSarana is string && data.kondisiSarana.size() <= 500
+      && data.kearifanLokal is string && data.kearifanLokal.size() <= 500
+      && data.karakteristikSiswa is string && data.karakteristikSiswa.size() <= 1000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidFormSnapshot(snap) {
+      return snap is map
+        && snap.keys().hasOnly([
+          'jenjang',
+          'fase',
+          'programKeahlian',
+          'kekhususanSlb',
+          'mataPelajaran',
+          'kelas',
+          'semester',
+          'tahunAjaran',
+          'alokasiJp',
+          'menitPerJp',
+          'jpPerMinggu',
+          'jumlahMingguSemester',
+          'mingguTidakEfektif',
+          'keteranganMingguTidakEfektif',
+          'cpAtauTopik',
+          'elemenCp',
+          'daftarMateriAtauTp',
+          'modelPembelajaran',
+          'jenisPerangkat',
+          'karakteristikSiswa',
+          'kearifanLokal',
+          'kondisiSarana',
+          'dimensiProfil',
+          'namaGuru',
+          'nipGuru',
+          'namaKepalaSekolah',
+          'nipKepalaSekolah',
+          'tempatTanggalPengesahan',
+          'satuanPendidikan'
+        ]);
+    }
+
+    function isValidSavedDocument(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'menuId',
+        'title',
+        'content',
+        'formSnapshot',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'menuId',
+        'title',
+        'content',
+        'formSnapshot',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.ownerId is string && data.ownerId.size() <= 128 && data.ownerId == request.auth.uid && data.ownerId == userId
+      && isValidMenuId(data.menuId)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+      && data.content is string && data.content.size() <= 300000
+      && isValidFormSnapshot(data.formSnapshot)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+        'appName',
+        'tagline',
+        'defaultTahunAjaran',
+        'defaultSemester',
+        'announcementText',
+        'maintenanceMode',
+        'maintenanceMessage',
+        'creatorName',
+        'businessName',
+        'pricingEnabled',
+        'freeQuotaPerMonth',
+        'planProName',
+        'planProPrice',
+        'planSchoolName',
+        'planSchoolPrice',
+        'paymentContactWhatsapp',
+        'paymentInstructions',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'appName',
+        'tagline',
+        'defaultTahunAjaran',
+        'defaultSemester',
+        'announcementText',
+        'maintenanceMode',
+        'maintenanceMessage',
+        'creatorName',
+        'businessName',
+        'pricingEnabled',
+        'freeQuotaPerMonth',
+        'planProName',
+        'planProPrice',
+        'planSchoolName',
+        'planSchoolPrice',
+        'paymentContactWhatsapp',
+        'paymentInstructions',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80
+      && data.tagline is string && data.tagline.size() <= 160
+      && data.defaultTahunAjaran is string && data.defaultTahunAjaran.size() <= 30
+      && isValidSemester(data.defaultSemester)
+      && data.announcementText is string && data.announcementText.size() <= 600
+      && data.maintenanceMode is bool
+      && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 400
+      && data.creatorName is string && data.creatorName.size() <= 120
+      && data.businessName is string && data.businessName.size() <= 120
+      && data.pricingEnabled is bool
+      && data.freeQuotaPerMonth is number && data.freeQuotaPerMonth >= 0 && data.freeQuotaPerMonth <= 1000
+      && data.planProName is string && data.planProName.size() <= 80
+      && data.planProPrice is number && data.planProPrice >= 0 && data.planProPrice <= 100000000
+      && data.planSchoolName is string && data.planSchoolName.size() <= 80
+      && data.planSchoolPrice is number && data.planSchoolPrice >= 0 && data.planSchoolPrice <= 500000000
+      && data.paymentContactWhatsapp is string && data.paymentContactWhatsapp.size() <= 40
+      && data.paymentInstructions is string && data.paymentInstructions.size() <= 600
+      && data.updatedBy is string && data.updatedBy.size() <= 200
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data, adminId) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'addedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'addedBy', 'createdAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == adminId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role == 'admin'
+        && data.addedBy is string && data.addedBy.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    match /app_config/{configId} {
+      allow get: if isValidId(configId) && configId == 'global';
+      allow list: if false;
+      allow create: if isValidId(configId)
+        && configId == 'global'
+        && isAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(configId)
+        && configId == 'global'
+        && isAdmin()
+        && isValidAppConfig(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'appName',
+          'tagline',
+          'defaultTahunAjaran',
+          'defaultSemester',
+          'announcementText',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'creatorName',
+          'businessName',
+          'pricingEnabled',
+          'freeQuotaPerMonth',
+          'planProName',
+          'planProPrice',
+          'planSchoolName',
+          'planSchoolPrice',
+          'paymentContactWhatsapp',
+          'paymentInstructions',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminRecord(incoming(), adminId)
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'email',
+          'displayName',
+          'satuanPendidikan',
+          'namaGuru',
+          'nipGuru',
+          'namaKepalaSekolah',
+          'nipKepalaSekolah',
+          'tempatTanggalPengesahan',
+          'jenjang',
+          'fase',
+          'programKeahlian',
+          'kekhususanSlb',
+          'mataPelajaran',
+          'kelas',
+          'semester',
+          'tahunAjaran',
+          'alokasiJp',
+          'menitPerJp',
+          'jpPerMinggu',
+          'jumlahMingguSemester',
+          'mingguTidakEfektif',
+          'keteranganMingguTidakEfektif',
+          'modelPembelajaran',
+          'jenisPerangkat',
+          'dimensiProfil',
+          'kondisiSarana',
+          'kearifanLokal',
+          'karakteristikSiswa',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+
+      match /documents/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && ((isOwner(userId) && existing().ownerId == request.auth.uid) || isAdmin());
+        allow create: if isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidSavedDocument(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && isValidSavedDocument(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'menuId',
+            'title',
+            'content',
+            'formSnapshot',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow delete: if isValidId(userId)
+          && isValidId(docId)
+          && isOwner(userId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -111,29 +111,37 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
     activeMenu === 'program_semester' ||
     activeMenu === 'program_tahunan';
   const showElemenField =
-    activeMenu === 'capaian_pembelajaran' || activeMenu === 'alur_tujuan_pembelajaran';
+    activeMenu === 'capaian_pembelajaran' ||
+    activeMenu === 'alur_tujuan_pembelajaran' ||
+    activeMenu === 'materi_pembelajaran';
   const showMateriListField =
     activeMenu === 'analisis_alokasi_waktu' ||
     activeMenu === 'alur_tujuan_pembelajaran' ||
     activeMenu === 'program_semester' ||
-    activeMenu === 'program_tahunan';
+    activeMenu === 'program_tahunan' ||
+    activeMenu === 'materi_pembelajaran';
   const showCpOrTopikField =
     activeMenu === 'perangkat_ajar' ||
     activeMenu === 'capaian_pembelajaran' ||
     activeMenu === 'alur_tujuan_pembelajaran' ||
-    activeMenu === 'modul_ajar';
+    activeMenu === 'modul_ajar' ||
+    activeMenu === 'materi_pembelajaran';
   const showDeviceCheckboxes = activeMenu === 'perangkat_ajar';
   const showModelPembelajaran = activeMenu === 'modul_ajar';
-  const showModulDuration = activeMenu === 'perangkat_ajar' || activeMenu === 'modul_ajar';
+  const showModulDuration =
+    activeMenu === 'perangkat_ajar' ||
+    activeMenu === 'modul_ajar' ||
+    activeMenu === 'materi_pembelajaran';
   const showKontekstualisasi =
     activeMenu === 'perangkat_ajar' ||
     activeMenu === 'modul_ajar' ||
-    activeMenu === 'capaian_pembelajaran';
+    activeMenu === 'capaian_pembelajaran' ||
+    activeMenu === 'materi_pembelajaran';
 
   return (
     <section
       aria-label="Form Parameter Dokumen"
-      className="no-print w-full lg:w-[360px] xl:w-[390px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:h-[calc(100vh-4rem)] lg:sticky lg:top-16"
+      className="no-print w-full lg:w-[340px] xl:w-[376px] shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col lg:h-[calc(100vh-4rem)] lg:sticky lg:top-16"
     >
       <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
         <div className="min-w-0">
@@ -465,12 +473,16 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                 <input
                   id="alokasiJp"
                   type="number"
-                  min={1}
-                  max={36}
+                  min={0}
+                  max={100}
                   value={formData.alokasiJp}
-                  onChange={(e) =>
-                    onChange({ ...formData, alokasiJp: Math.max(1, Number(e.target.value) || 1) })
-                  }
+                  onChange={(e) => {
+                    const parsed = e.target.value === '' ? 0 : Number(e.target.value);
+                    onChange({
+                      ...formData,
+                      alokasiJp: Number.isFinite(parsed) ? Math.min(100, Math.max(0, parsed)) : 0,
+                    });
+                  }}
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono tabular-nums text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
                 />
               </div>
@@ -494,7 +506,9 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
               </div>
             </div>
             <p className="text-xs text-slate-500 font-mono tabular-nums">
-              Total durasi: {totalMenit} menit ({formData.alokasiJp} JP)
+              {formData.alokasiJp === 0
+                ? '0 JP — Dikosongkan / menyesuaikan saat generate'
+                : `Total durasi: ${totalMenit} menit (${formData.alokasiJp} JP)`}
             </p>
           </section>
         )}
@@ -739,9 +753,12 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
           </div>
         </section>
 
-        {/* Identitas Kop Dokumen */}
-        <section className="space-y-2 pt-2 border-t border-slate-100 pb-1">
-          <h3 className="text-xs font-bold text-slate-900">Identitas Kop Dokumen (Opsional)</h3>
+        {/* Identitas Sekolah & TTD Pengesahan */}
+        <section className="space-y-2.5 pt-2 border-t border-slate-100 pb-1">
+          <div className="flex items-baseline justify-between">
+            <h3 className="text-xs font-bold text-slate-900">Identitas Sekolah & TTD Pengesahan</h3>
+            <span className="text-[11px] text-slate-500">Tersimpan otomatis</span>
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label htmlFor="satuanPendidikan" className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -753,12 +770,57 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                 value={formData.satuanPendidikan}
                 onChange={(e) => onChange({ ...formData, satuanPendidikan: e.target.value })}
                 placeholder="SMPN 1 Nusantara"
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
               />
             </div>
             <div>
+              <label htmlFor="tempatTanggalPengesahan" className="block text-[11px] font-medium text-slate-600 mb-1">
+                Tempat, Tanggal TTD
+              </label>
+              <input
+                id="tempatTanggalPengesahan"
+                type="text"
+                value={formData.tempatTanggalPengesahan}
+                onChange={(e) => onChange({ ...formData, tempatTanggalPengesahan: e.target.value })}
+                placeholder="Brebes, Juli 2026"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="namaKepalaSekolah" className="block text-[11px] font-medium text-slate-600 mb-1">
+                Nama Kepala Sekolah
+              </label>
+              <input
+                id="namaKepalaSekolah"
+                type="text"
+                value={formData.namaKepalaSekolah}
+                onChange={(e) => onChange({ ...formData, namaKepalaSekolah: e.target.value })}
+                placeholder="Kepala Sekolah, M.Pd."
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
+              />
+            </div>
+            <div>
+              <label htmlFor="nipKepalaSekolah" className="block text-[11px] font-medium text-slate-600 mb-1">
+                NIP Kepala Sekolah
+              </label>
+              <input
+                id="nipKepalaSekolah"
+                type="text"
+                value={formData.nipKepalaSekolah}
+                onChange={(e) => onChange({ ...formData, nipKepalaSekolah: e.target.value })}
+                placeholder="19750101 200501 1 001"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
               <label htmlFor="namaGuru" className="block text-[11px] font-medium text-slate-600 mb-1">
-                Nama Guru
+                Nama Guru / Penyusun
               </label>
               <input
                 id="namaGuru"
@@ -766,7 +828,20 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                 value={formData.namaGuru}
                 onChange={(e) => onChange({ ...formData, namaGuru: e.target.value })}
                 placeholder="Nama Guru, S.Pd."
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
+              />
+            </div>
+            <div>
+              <label htmlFor="nipGuru" className="block text-[11px] font-medium text-slate-600 mb-1">
+                NIP Guru (Opsional)
+              </label>
+              <input
+                id="nipGuru"
+                type="text"
+                value={formData.nipGuru}
+                onChange={(e) => onChange({ ...formData, nipGuru: e.target.value })}
+                placeholder="19900202 201903 1 002"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 placeholder:text-slate-400 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
               />
             </div>
           </div>
@@ -783,7 +858,37 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
       </form>
 
       {/* Sticky Footer Submit */}
-      <div className="p-4 border-t border-slate-200 bg-white">
+      <div className="p-4 border-t border-slate-200 bg-white space-y-2.5">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="font-semibold text-slate-600">Mode Generasi:</span>
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={() => onChange({ ...formData, generationSpeed: 'cepat' })}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                (formData.generationSpeed || 'cepat') === 'cepat'
+                  ? 'bg-white text-[#0b5ed7] shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Cepat (Kilat)
+            </button>
+            <button
+              type="button"
+              disabled={isGenerating}
+              onClick={() => onChange({ ...formData, generationSpeed: 'mendalam' })}
+              className={`px-2.5 py-1 rounded-md font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                formData.generationSpeed === 'mendalam'
+                  ? 'bg-white text-slate-900 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              Mendalam
+            </button>
+          </div>
+        </div>
+
         {isGenerating ? (
           <button
             type="button"
@@ -797,13 +902,13 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
           <button
             type="button"
             onClick={onGenerate}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0b5ed7] hover:bg-[#0951bd] rounded-lg transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0b5ed7] focus-visible:ring-offset-2"
           >
             Hasilkan {currentMenuMeta.shortLabel}
           </button>
         )}
         {isGenerating && (
-          <p className="mt-2 flex items-center justify-center gap-1.5 text-xs text-indigo-700 font-medium">
+          <p className="flex items-center justify-center gap-1.5 text-xs text-[#0b5ed7] font-medium">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
             Menyusun {currentMenuMeta.label}...
           </p>

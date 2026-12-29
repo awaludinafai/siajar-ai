@@ -9,7 +9,7 @@ export const CurriculumGuideView: React.FC<CurriculumGuideViewProps> = ({ onStar
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-8 py-8 space-y-8">
       <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-3">
-        <p className="text-xs font-medium text-indigo-700">
+        <p className="text-xs font-medium text-[#0b5ed7]">
           Landasan Regulasi · Permendikdasmen No. 13 Tahun 2025
         </p>
         <h1
@@ -25,7 +25,7 @@ export const CurriculumGuideView: React.FC<CurriculumGuideViewProps> = ({ onStar
           <button
             type="button"
             onClick={onStartGenerator}
-            className="px-4 py-2.5 text-sm font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors cursor-pointer"
+            className="px-4 py-2.5 text-sm font-semibold text-white bg-[#0b5ed7] rounded-lg hover:bg-[#0951bd] transition-colors cursor-pointer"
           >
             Mulai Susun Perangkat Ajar
           </button>
@@ -101,7 +101,7 @@ export const CurriculumGuideView: React.FC<CurriculumGuideViewProps> = ({ onStar
               key={dim.id}
               className="border border-slate-200 rounded-lg p-3.5 bg-slate-50/70"
             >
-              <span className="text-xs font-mono text-indigo-700 tabular-nums">
+              <span className="text-xs font-mono text-[#0b5ed7] tabular-nums">
                 0{index + 1}
               </span>
               <p className="text-sm font-semibold text-slate-900 mt-1">{dim.label}</p>

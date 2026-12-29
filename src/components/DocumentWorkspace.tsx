@@ -25,6 +25,115 @@ import {
   renderChildrenWithLineBreaks,
 } from '../utils/formatMarkdown';
 
+interface HastNodeLike {
+  type?: string;
+  tagName?: string;
+  value?: string;
+  children?: HastNodeLike[];
+}
+
+function extractHastText(node: HastNodeLike | undefined): string {
+  if (!node) return '';
+  if (typeof node.value === 'string') return node.value;
+  if (!Array.isArray(node.children)) return '';
+  return node.children.map(extractHastText).join(' ');
+}
+
+function extractTableRows(node: HastNodeLike | undefined): string[][] {
+  if (!node) return [];
+  const rows: string[][] = [];
+  const walk = (cur: HastNodeLike) => {
+    if (cur.tagName === 'tr' && Array.isArray(cur.children)) {
+      const cells = cur.children
+        .filter((c) => c.tagName === 'th' || c.tagName === 'td')
+        .map((c) => extractHastText(c).replace(/\s+/g, ' ').trim());
+      if (cells.length > 0) rows.push(cells);
+      return;
+    }
+    if (Array.isArray(cur.children)) {
+      cur.children.forEach(walk);
+    }
+  };
+  walk(node);
+  return rows;
+}
+
+function isSignatureTableRows(rows: string[][]): boolean {
+  if (rows.length < 2 || rows.length > 6) return false;
+  const firstRow = rows[0] || [];
+  if (firstRow.length !== 2) return false;
+
+  const looksLikeIdentityTable = rows.some((row) =>
+    /^(komponen identitas|satuan pendidikan|nama sekolah|mata pelajaran|alokasi waktu|tahun ajaran|tahun pelajaran|dimensi profil|sarana & prasarana|jenjang)/i.test(
+      (row[0] || '').trim()
+    )
+  );
+  if (looksLikeIdentityTable) return false;
+
+  const flatText = rows.flat().join(' ').toLowerCase();
+  const headerCol0 = (firstRow[0] || '').toLowerCase();
+  const headerCol1 = (firstRow[1] || '').toLowerCase();
+  return (
+    (headerCol0.includes('mengetahui') || headerCol0.includes('kepala sekolah')) &&
+    (headerCol1.includes('guru') ||
+      headerCol1.includes('penyusun') ||
+      flatText.includes('guru mata pelajaran') ||
+      flatText.includes('guru kelas'))
+  );
+}
+
+function parseSignatureRows(
+  rows: string[][],
+  fallbackPlaceDate: string,
+  fallbackHeadmaster: string,
+  fallbackNipHeadmaster: string,
+  fallbackGuru: string,
+  fallbackNipGuru: string
+) {
+  const nonEmptyRows = rows.filter((r) =>
+    r.some((c) => c.replace(/\u00A0/g, '').trim().length > 0)
+  );
+  const headerRow = nonEmptyRows[0] || [];
+  const rightHeader = (headerRow[1] || '')
+    .replace(/\[\[SIAJAR_BR\]\]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  let placeDate = fallbackPlaceDate.trim() || '[Kota/Kabupaten], [Tanggal]';
+  const matchPlace = rightHeader.match(/^(.*?)(?:—|-|Guru)/i);
+  if (matchPlace && matchPlace[1]) {
+    const candidate = matchPlace[1].replace(/[,—-]+$/g, '').trim();
+    if (candidate && !candidate.toLowerCase().includes('guru')) {
+      placeDate = candidate;
+    }
+  }
+
+  let leftName = fallbackHeadmaster.trim() || '[Nama Kepala Sekolah]';
+  let leftNip = fallbackNipHeadmaster.trim() ? `NIP. ${fallbackNipHeadmaster.trim()}` : 'NIP. -';
+  let rightName = fallbackGuru.trim() || '[Nama Guru Penyusun]';
+  let rightNip = fallbackNipGuru.trim() ? `NIP. ${fallbackNipGuru.trim()}` : 'NIP. -';
+
+  const bodyRows = nonEmptyRows.slice(1);
+  for (const row of bodyRows) {
+    const l = (row[0] || '').trim();
+    const r = (row[1] || '').trim();
+    if (l && !/^nip/i.test(l) && !/kepala sekolah|mengetahui/i.test(l)) {
+      leftName = l;
+    }
+    if (r && !/^nip/i.test(r) && !/^guru\b|guru mata pelajaran|guru kelas/i.test(r)) {
+      rightName = r;
+    }
+    if (l && /^nip/i.test(l)) {
+      leftNip = l;
+    }
+    if (r && /^nip/i.test(r)) {
+      rightNip = r;
+    }
+  }
+
+  return { placeDate, leftName, leftNip, rightName, rightNip };
+}
+
 interface DocumentWorkspaceProps {
   activeMenu: MenuSectionId;
   content: string;
@@ -43,6 +152,8 @@ interface DocumentWorkspaceProps {
   onLoadExample: (patch: Partial<GeneratorFormData>) => void;
   showFormPanel: boolean;
   onToggleFormPanel: () => void;
+  onRetry?: () => void;
+  onContinue?: () => void;
 }
 
 export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
@@ -63,6 +174,8 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
   onLoadExample,
   showFormPanel,
   onToggleFormPanel,
+  onRetry,
+  onContinue,
 }) => {
   const [viewMode, setViewMode] = useState<'preview' | 'edit'>('preview');
   const [customInstruction, setCustomInstruction] = useState('');
@@ -113,11 +226,15 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
                 <span>{formData.fase}</span>
                 <span aria-hidden="true">·</span>
                 <span>{formData.kelas}</span>
-                {activeMenu === 'perangkat_ajar' || activeMenu === 'modul_ajar' ? (
+                {activeMenu === 'perangkat_ajar' ||
+                activeMenu === 'modul_ajar' ||
+                activeMenu === 'materi_pembelajaran' ? (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
-                      {formData.alokasiJp} JP ({totalMenit} mnt)
+                      {formData.alokasiJp === 0
+                        ? '0 JP (Fleksibel)'
+                        : `${formData.alokasiJp} JP (${totalMenit} mnt)`}
                     </span>
                   </>
                 ) : (
@@ -213,7 +330,7 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
               <button
                 type="button"
                 onClick={onPrintPdf}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0b5ed7] hover:bg-[#0951bd] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 PDF
@@ -269,10 +386,36 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
         {errorMessage && (
           <div
             role="alert"
-            className="no-print max-w-[920px] mx-auto mb-5 p-4 rounded-lg border border-rose-200 bg-rose-50 text-sm text-rose-800"
+            className="no-print max-w-[920px] mx-auto mb-5 p-4 rounded-lg border border-rose-200 bg-rose-50 text-sm text-rose-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
           >
-            <strong className="font-semibold">Gagal memproses dokumen: </strong>
-            {errorMessage}
+            <div>
+              <strong className="font-semibold">Perhatian: </strong>
+              {errorMessage}
+            </div>
+            {!busy && (
+              <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+                {content.trim() && onContinue && (
+                  <button
+                    type="button"
+                    onClick={onContinue}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Lanjutkan Dokumen
+                  </button>
+                )}
+                {onRetry && (
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[#0b5ed7] hover:bg-[#0951bd] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Ulangi Dari Awal
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -381,11 +524,61 @@ export const DocumentWorkspace: React.FC<DocumentWorkspaceProps> = ({
                 <ReactMarkdown
                   remarkPlugins={[remarkGfm]}
                   components={{
-                    table: ({ children }) => (
-                      <div className="overflow-x-auto my-4">
-                        <table>{children}</table>
-                      </div>
-                    ),
+                    table: ({ node, children }) => {
+                      const rows = extractTableRows(node as unknown as HastNodeLike);
+                      const firstRow = rows[0] || [];
+                      const isTwoCol = firstRow.length === 2;
+
+                      if (isSignatureTableRows(rows)) {
+                        const sig = parseSignatureRows(
+                          rows,
+                          formData.tempatTanggalPengesahan,
+                          formData.namaKepalaSekolah,
+                          formData.nipKepalaSekolah,
+                          formData.namaGuru,
+                          formData.nipGuru
+                        );
+                        return (
+                          <div className="signature-block" aria-label="Tanda Tangan Pengesahan">
+                            <div className="signature-col">
+                              <span>Mengetahui,</span>
+                              <span>Kepala Sekolah</span>
+                              <div className="signature-space" aria-hidden="true" />
+                              <span className="signature-name">{sig.leftName}</span>
+                              <span className="signature-nip">{sig.leftNip}</span>
+                            </div>
+                            <div className="signature-col">
+                              <span>{sig.placeDate}</span>
+                              <span>Guru Mata Pelajaran</span>
+                              <div className="signature-space" aria-hidden="true" />
+                              <span className="signature-name">{sig.rightName}</span>
+                              <span className="signature-nip">{sig.rightNip}</span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      const firstCellLower = (firstRow[0] || '').toLowerCase();
+                      const isCoverIdentityTable =
+                        isTwoCol &&
+                        (firstCellLower.includes('nama sekolah') ||
+                          firstCellLower.includes('satuan pendidikan') ||
+                          firstCellLower === 'mata pelajaran');
+
+                      if (isCoverIdentityTable) {
+                        return (
+                          <div className="overflow-x-auto my-3">
+                            <table className="identity-table">{children}</table>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="overflow-x-auto my-4">
+                          <table>{children}</table>
+                        </div>
+                      );
+                    },
                     td: ({ children, ...props }) => (
                       <td {...props}>{renderChildrenWithLineBreaks(children)}</td>
                     ),

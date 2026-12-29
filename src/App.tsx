@@ -1,17 +1,134 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CreatorProfileView } from './components/CreatorProfileView';
-import { CurriculumGuideView } from './components/CurriculumGuideView';
+import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { DashboardView } from './components/DashboardView';
 import { DocumentWorkspace } from './components/DocumentWorkspace';
 import { GeneratorSidebar } from './components/GeneratorSidebar';
-import { HistoryView } from './components/HistoryView';
-import { LeftMenuSidebar } from './components/LeftMenuSidebar';
-import { TopBar, WorkspaceTab } from './components/TopBar';
+import { LeftMenuSidebar, SidebarActiveItem } from './components/LeftMenuSidebar';
+import { LoginModal, LoginMode } from './components/LoginModal';
+import { TopBar } from './components/TopBar';
 import { DEFAULT_FORM_DATA, getMenuLabel } from './data/curriculum';
-import { GeneratorFormData, MenuSectionId, SavedDocument } from './types';
+import {
+  auth,
+  checkIsUserAdmin,
+  classifyAuthError,
+  CREATOR_ADMIN_EMAIL,
+  DEFAULT_APP_CONFIG,
+  deleteUserDocument,
+  loadGlobalAppConfig,
+  loadUserDocuments,
+  loadUserProfile,
+  saveGlobalAppConfig,
+  saveUserDocument,
+  saveUserProfile,
+  signInWithGooglePopup,
+  signOutFirebase,
+} from './firebase';
+import { AppGlobalConfig, GeneratorFormData, MenuSectionId, SavedDocument } from './types';
 import { downloadAsWordDoc } from './utils/exportDoc';
 import { cleanMarkdownForPlainText } from './utils/formatMarkdown';
 
-const STORAGE_KEY = 'siajar_ai_history_v1';
+const AdminPanelView = lazy(() =>
+  import('./components/AdminPanelView').then((m) => ({ default: m.AdminPanelView }))
+);
+const CreatorProfileView = lazy(() =>
+  import('./components/CreatorProfileView').then((m) => ({ default: m.CreatorProfileView }))
+);
+const CurriculumGuideView = lazy(() =>
+  import('./components/CurriculumGuideView').then((m) => ({ default: m.CurriculumGuideView }))
+);
+const HistoryView = lazy(() =>
+  import('./components/HistoryView').then((m) => ({ default: m.HistoryView }))
+);
+
+const LEGACY_HISTORY_KEY = 'siajar_ai_history_v1';
+const LEGACY_PROFILE_KEY = 'siajar_ai_school_profile_v1';
+const LEGACY_GUEST_HISTORY_KEY = 'siajar_ai_history_guest_v2';
+const LEGACY_GUEST_PROFILE_KEY = 'siajar_ai_profile_guest_v2';
+const LEGACY_GUEST_MODE_KEY = 'siajar_ai_guest_mode_v1';
+const APP_CONFIG_CACHE_KEY = 'siajar_ai_app_config_cache_v1';
+
+function getHistoryStorageKey(uid: string): string {
+  return `siajar_ai_history_u_${uid}`;
+}
+
+function getProfileStorageKey(uid: string): string {
+  return `siajar_ai_profile_u_${uid}`;
+}
+
+function loadCachedAppConfig(): AppGlobalConfig {
+  try {
+    const raw = localStorage.getItem(APP_CONFIG_CACHE_KEY);
+    if (!raw) return DEFAULT_APP_CONFIG;
+    const parsed = JSON.parse(raw) as Partial<AppGlobalConfig>;
+    return { ...DEFAULT_APP_CONFIG, ...parsed };
+  } catch {
+    return DEFAULT_APP_CONFIG;
+  }
+}
+
+function persistCachedAppConfig(cfg: AppGlobalConfig) {
+  try {
+    localStorage.setItem(APP_CONFIG_CACHE_KEY, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+function loadLocalProfileFor(ownerKey: string): GeneratorFormData {
+  try {
+    const raw = localStorage.getItem(getProfileStorageKey(ownerKey));
+    if (!raw) return DEFAULT_FORM_DATA;
+    const parsed = JSON.parse(raw) as Partial<GeneratorFormData>;
+    return {
+      ...DEFAULT_FORM_DATA,
+      ...parsed,
+    };
+  } catch {
+    return DEFAULT_FORM_DATA;
+  }
+}
+
+function extractProfileFields(data: GeneratorFormData): Partial<GeneratorFormData> {
+  return {
+    satuanPendidikan: data.satuanPendidikan,
+    namaGuru: data.namaGuru,
+    nipGuru: data.nipGuru,
+    namaKepalaSekolah: data.namaKepalaSekolah,
+    nipKepalaSekolah: data.nipKepalaSekolah,
+    tempatTanggalPengesahan: data.tempatTanggalPengesahan,
+    jenjang: data.jenjang,
+    fase: data.fase,
+    programKeahlian: data.programKeahlian,
+    kekhususanSlb: data.kekhususanSlb,
+    mataPelajaran: data.mataPelajaran,
+    kelas: data.kelas,
+    semester: data.semester,
+    tahunAjaran: data.tahunAjaran,
+    alokasiJp: data.alokasiJp,
+    menitPerJp: data.menitPerJp,
+    jpPerMinggu: data.jpPerMinggu,
+    jumlahMingguSemester: data.jumlahMingguSemester,
+    mingguTidakEfektif: data.mingguTidakEfektif,
+    keteranganMingguTidakEfektif: data.keteranganMingguTidakEfektif,
+    modelPembelajaran: data.modelPembelajaran,
+    jenisPerangkat: data.jenisPerangkat,
+    dimensiProfil: data.dimensiProfil,
+    kondisiSarana: data.kondisiSarana,
+    kearifanLokal: data.kearifanLokal,
+    karakteristikSiswa: data.karakteristikSiswa,
+  };
+}
+
+function persistLocalFormData(ownerKey: string, data: GeneratorFormData) {
+  if (!ownerKey || ownerKey === 'init') return;
+  try {
+    localStorage.setItem(getProfileStorageKey(ownerKey), JSON.stringify(extractProfileFields(data)));
+  } catch {
+    // Ignore storage quota errors silently
+  }
+}
+
+type MainViewMode = 'dashboard' | 'generator' | 'riwayat' | 'panduan' | 'profil' | 'admin';
 
 interface MenuDraftState {
   content: string;
@@ -26,6 +143,7 @@ const INITIAL_DRAFTS: Record<MenuSectionId, MenuDraftState> = {
   program_semester: { content: '', docId: null },
   program_tahunan: { content: '', docId: null },
   modul_ajar: { content: '', docId: null },
+  materi_pembelajaran: { content: '', docId: null },
 };
 
 function extractDocumentTitle(
@@ -40,9 +158,10 @@ function extractDocumentTitle(
   return `${getMenuLabel(menuId)} · ${formData.mataPelajaran} — ${formData.kelas}`;
 }
 
-function loadSavedDocuments(): SavedDocument[] {
+function loadSavedDocumentsFor(ownerKey: string): SavedDocument[] {
+  if (!ownerKey || ownerKey === 'init') return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(getHistoryStorageKey(ownerKey));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -52,13 +171,40 @@ function loadSavedDocuments(): SavedDocument[] {
 }
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('generator');
+  const [activeView, setActiveView] = useState<MainViewMode>('dashboard');
   const [activeMenu, setActiveMenu] = useState<MenuSectionId>('perangkat_ajar');
-  const [formData, setFormData] = useState<GeneratorFormData>(DEFAULT_FORM_DATA);
+  const [formData, setFormData] = useState<GeneratorFormData>(() => DEFAULT_FORM_DATA);
   const [draftsByMenu, setDraftsByMenu] =
     useState<Record<MenuSectionId, MenuDraftState>>(INITIAL_DRAFTS);
-  const [savedDocuments, setSavedDocuments] = useState<SavedDocument[]>(() => loadSavedDocuments());
+  const [savedState, setSavedState] = useState<{ ownerKey: string; items: SavedDocument[] }>({
+    ownerKey: 'init',
+    items: [],
+  });
+  const savedDocuments = savedState.items;
+  const setSavedDocuments = (
+    updater: SavedDocument[] | ((prev: SavedDocument[]) => SavedDocument[])
+  ) => {
+    setSavedState((curr) => ({
+      ...curr,
+      items: typeof updater === 'function' ? updater(curr.items) : updater,
+    }));
+  };
+
   const [showFormPanel, setShowFormPanel] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [activeOwnerKey, setActiveOwnerKey] = useState<string>('init');
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [appConfig, setAppConfig] = useState<AppGlobalConfig>(() => loadCachedAppConfig());
+  const [authReady, setAuthReady] = useState(false);
+  const [loginModalOpen, setLoginModalOpen] = useState(false);
+  const [loginModalMode, setLoginModalMode] = useState<LoginMode>('user');
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginErrorCode, setLoginErrorCode] = useState<string | null>(null);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileSavedNotice, setProfileSavedNotice] = useState(false);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
@@ -68,6 +214,12 @@ export default function App() {
   const [justSaved, setJustSaved] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const cloudHydratedRef = useRef(false);
+  const lastSyncedProfileJsonRef = useRef<string>('');
+  const loginInFlightRef = useRef(false);
+  const loginAttemptIdRef = useRef(0);
+  const loginModalModeRef = useRef<LoginMode>('user');
+  loginModalModeRef.current = loginModalMode;
 
   const activeDraft = draftsByMenu[activeMenu];
   const content = activeDraft.content;
@@ -82,16 +234,269 @@ export default function App() {
       program_semester: Boolean(draftsByMenu.program_semester.content.trim()),
       program_tahunan: Boolean(draftsByMenu.program_tahunan.content.trim()),
       modul_ajar: Boolean(draftsByMenu.modul_ajar.content.trim()),
+      materi_pembelajaran: Boolean(draftsByMenu.materi_pembelajaran.content.trim()),
     };
   }, [draftsByMenu]);
 
+  // Clear legacy un-scoped & guest localStorage keys once & refresh global app config
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(savedDocuments));
+      localStorage.removeItem(LEGACY_HISTORY_KEY);
+      localStorage.removeItem(LEGACY_PROFILE_KEY);
+      localStorage.removeItem(LEGACY_GUEST_HISTORY_KEY);
+      localStorage.removeItem(LEGACY_GUEST_PROFILE_KEY);
+      sessionStorage.removeItem(LEGACY_GUEST_MODE_KEY);
     } catch {
-      // Ignore storage quota errors silently
+      // Ignore storage access errors
     }
-  }, [savedDocuments]);
+    void loadGlobalAppConfig().then((cfg) => {
+      setAppConfig(cfg);
+      persistCachedAppConfig(cfg);
+    });
+  }, []);
+
+  // Auth listener & strictly isolated per-UID Cloud hydration
+  useEffect(() => {
+    let isMounted = true;
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (!isMounted) return;
+      setCurrentUser(user);
+      setAuthReady(true);
+
+      if (!user) {
+        setIsAdmin(false);
+        setActiveOwnerKey('init');
+        cloudHydratedRef.current = false;
+        lastSyncedProfileJsonRef.current = '';
+        setDraftsByMenu(INITIAL_DRAFTS);
+        setFormData(DEFAULT_FORM_DATA);
+        setSavedState({ ownerKey: 'init', items: [] });
+        setActiveView('dashboard');
+        setLoginModalMode('user');
+        setLoginModalOpen(true);
+        return;
+      }
+
+      const uid = user.uid;
+      setLoginError(null);
+      setLoginErrorCode(null);
+      // If popup handshake stalled but Firebase actually signed the user in, release modal immediately
+      if (loginModalModeRef.current === 'user') {
+        loginInFlightRef.current = false;
+        setLoginModalOpen(false);
+      } else if (
+        user.emailVerified &&
+        user.email?.toLowerCase() === CREATOR_ADMIN_EMAIL.toLowerCase()
+      ) {
+        loginInFlightRef.current = false;
+        setIsAdmin(true);
+        setLoginModalOpen(false);
+        setActiveView('admin');
+      }
+      setActiveOwnerKey(uid);
+      cloudHydratedRef.current = false;
+
+      // Immediately isolate in-memory state to THIS user's own local cache while cloud loads
+      setDraftsByMenu(INITIAL_DRAFTS);
+      const cachedProfile = loadLocalProfileFor(uid);
+      setFormData(cachedProfile);
+      setSavedState({ ownerKey: uid, items: loadSavedDocumentsFor(uid) });
+
+      try {
+        // Run admin check, profile, and documents in parallel for fast startup
+        const [adminStatus, profileRes, cloudDocs] = await Promise.all([
+          checkIsUserAdmin(user),
+          loadUserProfile(user),
+          loadUserDocuments(uid),
+        ]);
+
+        if (!isMounted || auth.currentUser?.uid !== uid) return;
+
+        setIsAdmin(adminStatus);
+
+        if (profileRes) {
+          const merged: GeneratorFormData = {
+            ...DEFAULT_FORM_DATA,
+            ...profileRes.formPatch,
+            namaGuru:
+              profileRes.formPatch.namaGuru?.trim() ||
+              user.displayName ||
+              '',
+          };
+          lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(merged));
+          persistLocalFormData(uid, merged);
+          setFormData(merged);
+        } else {
+          const initialized: GeneratorFormData = {
+            ...DEFAULT_FORM_DATA,
+            namaGuru: user.displayName || '',
+          };
+          lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(initialized));
+          persistLocalFormData(uid, initialized);
+          setFormData(initialized);
+          void saveUserProfile(user, initialized).catch(() => {});
+        }
+
+        // Authoritative cloud list strictly owned by THIS uid (never merge guest/other-account local docs)
+        setSavedState({ ownerKey: uid, items: cloudDocs });
+        cloudHydratedRef.current = true;
+      } catch {
+        if (isMounted && auth.currentUser?.uid === uid) {
+          cloudHydratedRef.current = true;
+        }
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      unsubscribe();
+    };
+  }, []);
+
+  // Debounced persist of documents strictly scoped to matching ownerKey
+  useEffect(() => {
+    if (!activeOwnerKey || activeOwnerKey === 'init') return;
+    if (savedState.ownerKey !== activeOwnerKey) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          getHistoryStorageKey(activeOwnerKey),
+          JSON.stringify(savedState.items)
+        );
+      } catch {
+        // Ignore storage quota errors silently
+      }
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [activeOwnerKey, savedState]);
+
+  // Persist form settings to owner-scoped localStorage (debounced)
+  useEffect(() => {
+    if (!activeOwnerKey || activeOwnerKey === 'init') return;
+    const timer = window.setTimeout(() => {
+      persistLocalFormData(activeOwnerKey, formData);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [activeOwnerKey, formData]);
+
+  // Debounced sync of settings/profile to Firestore when changed (skip no-op writes)
+  useEffect(() => {
+    if (!authReady || !currentUser || !cloudHydratedRef.current) return;
+    const nextJson = JSON.stringify(extractProfileFields(formData));
+    if (nextJson === lastSyncedProfileJsonRef.current) return;
+    const timer = window.setTimeout(() => {
+      lastSyncedProfileJsonRef.current = nextJson;
+      void saveUserProfile(currentUser, formData).catch(() => {});
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [authReady, currentUser, formData]);
+
+  const openLoginWithMode = (mode: LoginMode = 'user') => {
+    setLoginError(null);
+    setLoginErrorCode(null);
+    setLoginModalMode(mode);
+    setLoginModalOpen(true);
+  };
+
+  const handleCancelLogin = () => {
+    loginAttemptIdRef.current += 1;
+    loginInFlightRef.current = false;
+    setLoginError(null);
+    setLoginErrorCode(null);
+  };
+
+  const handleGoogleLogin = async (mode: LoginMode) => {
+    if (loginInFlightRef.current) return;
+    // Fast-path: if already authenticated as a verified admin, skip spawning a popup
+    if (mode === 'admin' && auth.currentUser?.emailVerified) {
+      const alreadyAdmin = await checkIsUserAdmin(auth.currentUser);
+      if (alreadyAdmin) {
+        setIsAdmin(true);
+        setLoginError(null);
+        setLoginErrorCode(null);
+        setLoginModalOpen(false);
+        setActiveView('admin');
+        return;
+      }
+    }
+
+    loginInFlightRef.current = true;
+    const attemptId = ++loginAttemptIdRef.current;
+    setLoginError(null);
+    setLoginErrorCode(null);
+    try {
+      const user = await signInWithGooglePopup();
+      if (attemptId !== loginAttemptIdRef.current) return;
+
+      const adminOk = await checkIsUserAdmin(user);
+      if (attemptId !== loginAttemptIdRef.current) return;
+      setIsAdmin(adminOk);
+
+      if (mode === 'admin') {
+        if (adminOk) {
+          setLoginModalOpen(false);
+          setActiveView('admin');
+        } else {
+          setLoginError(
+            `Akun ${user.email || ''} berhasil login sebagai pengguna biasa, namun bukan akun Admin Pembuat (awaludinfadilah309@gmail.com).`
+          );
+        }
+        return;
+      }
+
+      setLoginModalOpen(false);
+    } catch (err) {
+      if (attemptId !== loginAttemptIdRef.current) return;
+      const detail = classifyAuthError(err);
+      setLoginError(detail.message);
+      setLoginErrorCode(detail.code);
+    } finally {
+      if (attemptId === loginAttemptIdRef.current) {
+        loginInFlightRef.current = false;
+      }
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isGenerating || isRefining) return;
+    // Immediately wipe active view data so no previous account content lingers on screen
+    setDraftsByMenu(INITIAL_DRAFTS);
+    setSavedState({ ownerKey: 'init', items: [] });
+    setFormData(DEFAULT_FORM_DATA);
+    setActiveOwnerKey('init');
+    lastSyncedProfileJsonRef.current = '';
+    setIsAdmin(false);
+    setActiveView('dashboard');
+    await signOutFirebase();
+    setLoginModalMode('user');
+    setLoginModalOpen(true);
+  };
+
+  const handleSaveProfileNow = async () => {
+    setIsSavingProfile(true);
+    try {
+      if (activeOwnerKey && activeOwnerKey !== 'init') {
+        persistLocalFormData(activeOwnerKey, formData);
+      }
+      if (currentUser) {
+        lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(formData));
+        await saveUserProfile(currentUser, formData);
+      }
+      setProfileSavedNotice(true);
+      window.setTimeout(() => setProfileSavedNotice(false), 2500);
+    } catch {
+      setErrorMessage('Gagal menyimpan profil ke cloud. Perubahan tetap tersimpan secara lokal.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleSaveAppConfig = async (nextConfig: AppGlobalConfig) => {
+    if (!currentUser || !isAdmin) return;
+    await saveGlobalAppConfig(currentUser, nextConfig);
+    setAppConfig(nextConfig);
+    persistCachedAppConfig(nextConfig);
+  };
 
   const setActiveMenuContent = (nextContent: string, nextDocId?: string | null) => {
     setDraftsByMenu((prev) => ({
@@ -113,24 +518,33 @@ export default function App() {
     const title = extractDocumentTitle(docContent, docFormData, menuId);
     const id = existingId || `doc_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 
+    const nextDoc: SavedDocument = {
+      id,
+      menuId,
+      title,
+      createdAt: now,
+      updatedAt: now,
+      formData: docFormData,
+      content: docContent,
+    };
+
     setSavedDocuments((prev) => {
       const idx = prev.findIndex((d) => d.id === id);
-      const nextDoc: SavedDocument = {
-        id,
-        menuId,
-        title,
+      const mergedDoc: SavedDocument = {
+        ...nextDoc,
         createdAt: idx >= 0 ? prev[idx].createdAt : now,
-        updatedAt: now,
-        formData: docFormData,
-        content: docContent,
       };
       if (idx >= 0) {
         const copy = [...prev];
-        copy[idx] = nextDoc;
+        copy[idx] = mergedDoc;
         return copy;
       }
-      return [nextDoc, ...prev];
+      return [mergedDoc, ...prev];
     });
+
+    if (currentUser) {
+      void saveUserDocument(currentUser, nextDoc, formData).catch(() => {});
+    }
 
     return id;
   };
@@ -169,15 +583,29 @@ export default function App() {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let accumulated = '';
+    let receivedDone = false;
+    let lastEmitAt = 0;
+    let pendingTimer: number | null = null;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
+    const flushUi = (force = false) => {
+      const now = Date.now();
+      if (force || now - lastEmitAt >= 90) {
+        if (pendingTimer !== null) {
+          window.clearTimeout(pendingTimer);
+          pendingTimer = null;
+        }
+        lastEmitAt = now;
+        onChunk(accumulated);
+      } else if (pendingTimer === null) {
+        pendingTimer = window.setTimeout(() => {
+          pendingTimer = null;
+          lastEmitAt = Date.now();
+          onChunk(accumulated);
+        }, 90);
+      }
+    };
 
-      buffer += decoder.decode(value, { stream: true });
-      const blocks = buffer.split('\n\n');
-      buffer = blocks.pop() || '';
-
+    const processBlocks = (blocks: string[]) => {
       for (const block of blocks) {
         if (!block.trim()) continue;
         const lines = block.split('\n');
@@ -198,8 +626,15 @@ export default function App() {
           const parsed = JSON.parse(dataStr);
           if (eventName === 'chunk' && typeof parsed.text === 'string') {
             accumulated += parsed.text;
-            onChunk(accumulated);
+            flushUi(false);
+          } else if (eventName === 'done') {
+            receivedDone = true;
+            flushUi(true);
           } else if (eventName === 'error') {
+            if (pendingTimer !== null) {
+              window.clearTimeout(pendingTimer);
+              pendingTimer = null;
+            }
             throw new Error(parsed.message || 'Gagal menghasilkan dokumen.');
           }
         } catch (parseErr) {
@@ -208,6 +643,35 @@ export default function App() {
           }
         }
       }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            processBlocks(buffer.split('\n\n'));
+          }
+          flushUi(true);
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() || '';
+        processBlocks(blocks);
+      }
+    } finally {
+      if (pendingTimer !== null) {
+        window.clearTimeout(pendingTimer);
+      }
+    }
+
+    if (!receivedDone) {
+      throw new Error(
+        'Aliran respons terputus sebelum dokumen selesai tuntas. Klik "Lanjutkan Dokumen" untuk meneruskan dari bagian terakhir.'
+      );
     }
 
     return accumulated;
@@ -216,6 +680,14 @@ export default function App() {
   const handleGenerate = async () => {
     setValidationError(null);
     setErrorMessage(null);
+
+    if (appConfig.maintenanceMode && !isAdmin) {
+      setErrorMessage(
+        appConfig.maintenanceMessage ||
+          'Sistem sedang dalam pemeliharaan berkala oleh Admin. Silakan coba kembali beberapa saat lagi.'
+      );
+      return;
+    }
 
     if (!formData.mataPelajaran.trim()) {
       setValidationError('Mohon isi nama Mata Pelajaran terlebih dahulu.');
@@ -226,7 +698,8 @@ export default function App() {
       activeMenu === 'perangkat_ajar' ||
       activeMenu === 'capaian_pembelajaran' ||
       activeMenu === 'alur_tujuan_pembelajaran' ||
-      activeMenu === 'modul_ajar';
+      activeMenu === 'modul_ajar' ||
+      activeMenu === 'materi_pembelajaran';
 
     if (requiresTopic && !formData.cpAtauTopik.trim() && !formData.daftarMateriAtauTp.trim()) {
       setValidationError('Mohon isi Capaian Pembelajaran (CP) atau Topik Materi Spesifik.');
@@ -337,6 +810,46 @@ export default function App() {
     }
   };
 
+  const handleContinue = async () => {
+    if (!content.trim() || isGenerating || isRefining) return;
+    setErrorMessage(null);
+    setIsGenerating(true);
+    const targetMenu = activeMenu;
+    const baseContent = content;
+    const existingDocId = activeDocId;
+    const snapshotForm = { ...formData, menuId: targetMenu };
+
+    try {
+      const addedMarkdown = await streamSseEndpoint(
+        '/api/continue',
+        {
+          currentContent: baseContent,
+          formData: snapshotForm,
+        },
+        (partialAdded) => {
+          setDraftsByMenu((prev) => ({
+            ...prev,
+            [targetMenu]: { ...prev[targetMenu], content: baseContent + partialAdded },
+          }));
+        }
+      );
+
+      const merged = cleanMarkdownForPlainText(baseContent + addedMarkdown);
+      const savedId = upsertSavedDocument(targetMenu, merged, snapshotForm, existingDocId);
+      setDraftsByMenu((prev) => ({
+        ...prev,
+        [targetMenu]: { content: merged, docId: savedId },
+      }));
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setErrorMessage((err as Error).message || 'Gagal melanjutkan dokumen.');
+      }
+    } finally {
+      setIsGenerating(false);
+      abortRef.current = null;
+    }
+  };
+
   const handleStop = () => {
     if (abortRef.current) {
       abortRef.current.abort();
@@ -351,7 +864,7 @@ export default function App() {
     setActiveMenu(menuId);
     setErrorMessage(null);
     setValidationError(null);
-    setActiveTab('generator');
+    setActiveView('generator');
   };
 
   const handleResetNew = () => {
@@ -363,11 +876,19 @@ export default function App() {
     setErrorMessage(null);
     setValidationError(null);
     setShowFormPanel(true);
-    setActiveTab('generator');
+    setActiveView('generator');
   };
 
   const handleResetForm = () => {
-    setFormData(DEFAULT_FORM_DATA);
+    setFormData((prev) => ({
+      ...DEFAULT_FORM_DATA,
+      satuanPendidikan: prev.satuanPendidikan,
+      namaGuru: prev.namaGuru,
+      nipGuru: prev.nipGuru,
+      namaKepalaSekolah: prev.namaKepalaSekolah,
+      nipKepalaSekolah: prev.nipKepalaSekolah,
+      tempatTanggalPengesahan: prev.tempatTanggalPengesahan,
+    }));
     setValidationError(null);
   };
 
@@ -411,7 +932,7 @@ export default function App() {
     }));
     setErrorMessage(null);
     setValidationError(null);
-    setActiveTab('generator');
+    setActiveView('generator');
   };
 
   const handleDeleteSavedDocument = (id: string) => {
@@ -425,9 +946,13 @@ export default function App() {
       });
       return updated;
     });
+    if (currentUser) {
+      void deleteUserDocument(currentUser.uid, id).catch(() => {});
+    }
   };
 
   const handleClearAllHistory = () => {
+    const idsToDelete = savedDocuments.map((d) => d.id);
     setSavedDocuments([]);
     setDraftsByMenu((prev) => {
       const updated = { ...prev };
@@ -436,6 +961,11 @@ export default function App() {
       });
       return updated;
     });
+    if (currentUser) {
+      idsToDelete.forEach((id) => {
+        void deleteUserDocument(currentUser.uid, id).catch(() => {});
+      });
+    }
   };
 
   const handleLoadExample = (patch: Partial<GeneratorFormData>) => {
@@ -447,85 +977,239 @@ export default function App() {
     setShowFormPanel(true);
   };
 
+  const handleToggleSidebar = () => {
+    if (window.innerWidth < 1024) {
+      setMobileSidebarOpen((v) => !v);
+    } else {
+      setDesktopSidebarCollapsed((v) => !v);
+    }
+  };
+
+  const sidebarActiveItem: SidebarActiveItem =
+    activeView === 'generator' ? activeMenu : activeView;
+
+  const topBarSubtitle =
+    activeView === 'dashboard'
+      ? 'Dashboard Kurikulum Nasional'
+      : activeView === 'generator'
+      ? getMenuLabel(activeMenu)
+      : activeView === 'riwayat'
+      ? 'Riwayat Dokumen'
+      : activeView === 'panduan'
+      ? 'Panduan Kurikulum'
+      : activeView === 'admin'
+      ? 'Panel Admin Pembuat'
+      : 'Profil Pembuat';
+
+  // Show minimal loading gate while Firebase restores session
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#f4f7fb] flex flex-col items-center justify-center p-4 gap-3">
+        <div className="w-10 h-10 rounded-full border-4 border-[#0b5ed7]/20 border-t-[#0b5ed7] animate-spin" />
+        <p className="text-sm font-semibold text-slate-700">Memuat {appConfig.appName}...</p>
+      </div>
+    );
+  }
+
+  // Strict mandatory Google Sign-In Gate: no guest access, no app shell rendered before auth
+  if (!currentUser) {
+    return (
+      <LoginModal
+        open={true}
+        initialMode={loginModalMode}
+        canDismiss={loginModalMode === 'admin'}
+        onClose={() => {
+          handleCancelLogin();
+          setLoginModalMode('user');
+        }}
+        onGoogleLogin={handleGoogleLogin}
+        onCancelLogin={handleCancelLogin}
+        errorMessage={loginError}
+        errorCode={loginErrorCode}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
-      <TopBar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        savedCount={savedDocuments.length}
-        hasDocument={Boolean(content)}
-        onResetNew={handleResetNew}
-        onPrintPdf={handlePrintPdf}
+    <div className="min-h-screen flex bg-[#f4f7fb] text-slate-900">
+      <LoginModal
+        open={loginModalOpen}
+        initialMode={loginModalMode}
+        canDismiss={true}
+        onClose={() => {
+          handleCancelLogin();
+          setLoginModalOpen(false);
+        }}
+        onGoogleLogin={handleGoogleLogin}
+        onCancelLogin={handleCancelLogin}
+        errorMessage={loginError}
+        errorCode={loginErrorCode}
       />
 
-      {activeTab === 'generator' && (
-        <div className="flex-1 flex flex-col lg:flex-row min-h-0">
-          <LeftMenuSidebar
-            activeMenu={activeMenu}
-            onSelectMenu={handleSelectMenu}
-            completedMenus={completedMenus}
-            disabled={isGenerating || isRefining}
-            onOpenProfile={() => setActiveTab('profil')}
-          />
+      <LeftMenuSidebar
+        activeItem={sidebarActiveItem}
+        onSelectDashboard={() => setActiveView('dashboard')}
+        onSelectMenu={handleSelectMenu}
+        onSelectTab={(tab) => setActiveView(tab)}
+        completedMenus={completedMenus}
+        savedCount={savedDocuments.length}
+        disabled={isGenerating || isRefining}
+        mobileOpen={mobileSidebarOpen}
+        desktopCollapsed={desktopSidebarCollapsed}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+        isAuthenticated={Boolean(currentUser)}
+        isAdmin={isAdmin}
+        onOpenLogin={(mode) => openLoginWithMode(mode || 'user')}
+        onLogout={handleLogout}
+      />
 
-          {showFormPanel && (
-            <GeneratorSidebar
-              activeMenu={activeMenu}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <TopBar
+          onToggleSidebar={handleToggleSidebar}
+          onOpenProfile={() => setActiveView('profil')}
+          onOpenAdmin={() => setActiveView('admin')}
+          onGoDashboard={() => setActiveView('dashboard')}
+          onOpenLogin={(mode) => openLoginWithMode(mode || 'user')}
+          onLogout={handleLogout}
+          activeTitle={topBarSubtitle}
+          appName={appConfig.appName}
+          businessName={appConfig.businessName}
+          namaGuru={formData.namaGuru}
+          userEmail={currentUser?.email || null}
+          userDisplayName={currentUser?.displayName || null}
+          isAdmin={isAdmin}
+        />
+
+        {activeView === 'dashboard' && (
+          <main className="flex-1">
+            <DashboardView
               formData={formData}
-              onChange={setFormData}
-              onGenerate={handleGenerate}
-              onStop={handleStop}
-              onReset={handleResetForm}
-              isGenerating={isGenerating}
-              validationError={validationError}
+              onChangeFormData={setFormData}
+              onSaveProfileNow={handleSaveProfileNow}
+              isSavingProfile={isSavingProfile}
+              profileSavedNotice={profileSavedNotice}
+              savedDocuments={savedDocuments}
+              completedMenus={completedMenus}
+              onSelectMenu={handleSelectMenu}
+              onOpenHistory={() => setActiveView('riwayat')}
+              onOpenProfile={() => setActiveView('profil')}
+              userEmail={currentUser?.email || null}
+              userDisplayName={currentUser?.displayName || null}
+              onOpenLogin={(mode) => openLoginWithMode(mode || 'user')}
+              isAdmin={isAdmin}
+              onOpenAdmin={() => setActiveView('admin')}
+              appConfig={appConfig}
             />
-          )}
+          </main>
+        )}
 
-          <DocumentWorkspace
-            activeMenu={activeMenu}
-            content={content}
-            onContentChange={(next) => setActiveMenuContent(next)}
-            formData={formData}
-            isGenerating={isGenerating}
-            isRefining={isRefining}
-            errorMessage={errorMessage}
-            onRefine={handleRefine}
-            onCopy={handleCopy}
-            copied={copied}
-            onDownloadWord={handleDownloadWord}
-            onPrintPdf={handlePrintPdf}
-            onSaveSnapshot={handleSaveSnapshot}
-            justSaved={justSaved}
-            onLoadExample={handleLoadExample}
-            showFormPanel={showFormPanel}
-            onToggleFormPanel={() => setShowFormPanel((v) => !v)}
-          />
-        </div>
-      )}
+        {activeView === 'generator' && (
+          <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+            {showFormPanel && (
+              <GeneratorSidebar
+                activeMenu={activeMenu}
+                formData={formData}
+                onChange={setFormData}
+                onGenerate={handleGenerate}
+                onStop={handleStop}
+                onReset={handleResetForm}
+                isGenerating={isGenerating}
+                validationError={validationError}
+              />
+            )}
 
-      {activeTab === 'riwayat' && (
-        <main className="flex-1 bg-slate-50">
-          <HistoryView
-            documents={savedDocuments}
-            onOpenDocument={handleOpenSavedDocument}
-            onDeleteDocument={handleDeleteSavedDocument}
-            onClearAll={handleClearAllHistory}
-            onStartNew={handleResetNew}
-          />
-        </main>
-      )}
+            <DocumentWorkspace
+              activeMenu={activeMenu}
+              content={content}
+              onContentChange={(next) => setActiveMenuContent(next)}
+              formData={formData}
+              isGenerating={isGenerating}
+              isRefining={isRefining}
+              errorMessage={errorMessage}
+              onRefine={handleRefine}
+              onCopy={handleCopy}
+              copied={copied}
+              onDownloadWord={handleDownloadWord}
+              onPrintPdf={handlePrintPdf}
+              onSaveSnapshot={handleSaveSnapshot}
+              justSaved={justSaved}
+              onLoadExample={handleLoadExample}
+              showFormPanel={showFormPanel}
+              onToggleFormPanel={() => setShowFormPanel((v) => !v)}
+              onRetry={handleGenerate}
+              onContinue={handleContinue}
+            />
+          </div>
+        )}
 
-      {activeTab === 'panduan' && (
-        <main className="flex-1 bg-slate-50">
-          <CurriculumGuideView onStartGenerator={() => setActiveTab('generator')} />
-        </main>
-      )}
+        {activeView === 'riwayat' && (
+          <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs text-slate-500">Memuat riwayat...</div>
+              }
+            >
+              <HistoryView
+                documents={savedDocuments}
+                userEmail={currentUser?.email || null}
+                onOpenDocument={handleOpenSavedDocument}
+                onDeleteDocument={handleDeleteSavedDocument}
+                onClearAll={handleClearAllHistory}
+                onStartNew={handleResetNew}
+              />
+            </Suspense>
+          </main>
+        )}
 
-      {activeTab === 'profil' && (
-        <main className="flex-1 bg-slate-50">
-          <CreatorProfileView onStartGenerator={() => setActiveTab('generator')} />
-        </main>
-      )}
+        {activeView === 'panduan' && (
+          <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs text-slate-500">Memuat panduan...</div>
+              }
+            >
+              <CurriculumGuideView onStartGenerator={() => setActiveView('generator')} />
+            </Suspense>
+          </main>
+        )}
+
+        {activeView === 'profil' && (
+          <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs text-slate-500">Memuat profil...</div>
+              }
+            >
+              <CreatorProfileView
+                onStartGenerator={() => setActiveView('generator')}
+                appConfig={appConfig}
+              />
+            </Suspense>
+          </main>
+        )}
+
+        {activeView === 'admin' && (
+          <main className="flex-1">
+            <Suspense
+              fallback={
+                <div className="p-10 text-center text-xs text-slate-500">
+                  Memuat dashboard admin...
+                </div>
+              }
+            >
+              <AdminPanelView
+                isAdmin={isAdmin}
+                currentUser={currentUser}
+                userEmail={currentUser?.email || null}
+                appConfig={appConfig}
+                onSaveAppConfig={handleSaveAppConfig}
+                onOpenAdminLogin={() => openLoginWithMode('admin')}
+                onBackToApp={() => setActiveView('dashboard')}
+              />
+            </Suspense>
+          </main>
+        )}
+      </div>
     </div>
   );
 }

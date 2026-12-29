@@ -7,7 +7,8 @@ export type MenuSectionId =
   | 'alur_tujuan_pembelajaran'
   | 'program_semester'
   | 'program_tahunan'
-  | 'modul_ajar';
+  | 'modul_ajar'
+  | 'materi_pembelajaran';
 
 export type DeviceTypeId =
   | 'analisis_cp'
@@ -51,7 +52,12 @@ export interface GeneratorFormData {
   kondisiSarana: string;
   dimensiProfil: DimensionId[];
   namaGuru: string;
+  nipGuru: string;
+  namaKepalaSekolah: string;
+  nipKepalaSekolah: string;
+  tempatTanggalPengesahan: string;
   satuanPendidikan: string;
+  generationSpeed?: 'cepat' | 'mendalam';
 }
 
 export interface SavedDocument {
@@ -75,4 +81,57 @@ export interface MenuDefinition {
   label: string;
   shortLabel: string;
   description: string;
+}
+
+export interface AppGlobalConfig {
+  appName: string;
+  tagline: string;
+  defaultTahunAjaran: string;
+  defaultSemester: 'Ganjil' | 'Genap';
+  announcementText: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  creatorName: string;
+  businessName: string;
+  pricingEnabled: boolean;
+  freeQuotaPerMonth: number;
+  planProName: string;
+  planProPrice: number;
+  planSchoolName: string;
+  planSchoolPrice: number;
+  paymentContactWhatsapp: string;
+  paymentInstructions: string;
+  updatedBy: string;
+  updatedAt?: string;
+}
+
+export interface AdminUserSummary {
+  uid: string;
+  email: string;
+  displayName: string;
+  satuanPendidikan: string;
+  namaGuru: string;
+  namaKepalaSekolah: string;
+  jenjang: string;
+  mataPelajaran: string;
+  documentCount: number;
+  updatedAt: string;
+}
+
+export interface AdminRecord {
+  uid: string;
+  email: string;
+  role: 'admin';
+  addedBy: string;
+  createdAt: string;
+}
+
+export interface AdminDashboardStats {
+  totalUsers: number;
+  totalSchools: number;
+  totalDocuments: number;
+  jenjangCounts: Record<string, number>;
+  mapelCounts: Record<string, number>;
+  activeThisWeek: number;
+  users: AdminUserSummary[];
 }
