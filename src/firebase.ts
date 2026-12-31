@@ -1,8 +1,10 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   User,
 } from 'firebase/auth';
@@ -35,8 +37,31 @@ import {
   SavedDocument,
 } from './types';
 
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const PENDING_LOGIN_MODE_KEY = 'siajar_pending_login_mode';
+
+function isEmbeddedFrame(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+export const USE_REDIRECT_AUTH =
+  typeof window !== 'undefined' &&
+  window.location.hostname === 'siajar-ai.vercel.app' &&
+  !isEmbeddedFrame();
+
+const effectiveFirebaseConfig = USE_REDIRECT_AUTH
+  ? { ...firebaseConfig, authDomain: window.location.hostname }
+  : firebaseConfig;
+
+const app = initializeApp(effectiveFirebaseConfig);
+export const db =
+  firebaseConfig.firestoreDatabaseId &&
+  firebaseConfig.firestoreDatabaseId !== '(default)'
+    ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+    : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -161,7 +186,7 @@ export function classifyAuthError(err: unknown): AuthErrorDetail {
     return {
       code: 'auth/popup-blocked',
       message:
-        'Pop-up login diblokir oleh browser. Izinkan pop-up untuk situs ini lalu coba masuk dengan akun Google kembali.',
+        'Pop-up login diblokir oleh browser. Klik ikon pop-up terblokir (atau ikon setelan/gembok) di bilah alamat browser, pilih Izinkan Pop-up & Pengalihan, lalu muat ulang dan coba masuk lagi.',
     };
   }
 
@@ -188,9 +213,16 @@ export function classifyAuthError(err: unknown): AuthErrorDetail {
     };
   }
 
+  if (combined.includes('redirect-cancelled-by-user')) {
+    return {
+      code: 'auth/redirect-cancelled-by-user',
+      message: 'Proses login Google dibatalkan. Silakan tekan masuk kembali.',
+    };
+  }
+
   return {
     code: code || 'auth/unknown',
-    message: 'Gagal masuk dengan akun Google. Periksa koneksi internet dan izin pop-up lalu coba lagi.',
+    message: 'Gagal masuk dengan akun Google. Periksa koneksi internet lalu coba lagi.',
   };
 }
 
@@ -218,7 +250,44 @@ export async function signInWithGooglePopup(timeoutMs = 35000): Promise<User> {
   }
 }
 
+export function getPendingLoginMode(): 'user' | 'admin' | null {
+  try {
+    const val = sessionStorage.getItem(PENDING_LOGIN_MODE_KEY);
+    return val === 'admin' || val === 'user' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingLoginMode(): void {
+  try {
+    sessionStorage.removeItem(PENDING_LOGIN_MODE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+export async function signInWithGoogleRedirect(mode: 'user' | 'admin'): Promise<void> {
+  try {
+    sessionStorage.setItem(PENDING_LOGIN_MODE_KEY, mode);
+  } catch {
+    // Ignore storage access errors
+  }
+  await signInWithRedirect(auth, googleProvider);
+}
+
+export async function consumeGoogleRedirectResult(): Promise<{
+  user: User | null;
+  pendingMode: 'user' | 'admin' | null;
+}> {
+  const cred = await getRedirectResult(auth);
+  const pendingMode = getPendingLoginMode();
+  clearPendingLoginMode();
+  return { user: cred?.user ?? null, pendingMode };
+}
+
 export async function signOutFirebase(): Promise<void> {
+  clearPendingLoginMode();
   await signOut(auth);
 }
 

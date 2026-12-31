@@ -569,7 +569,12 @@ ${buildPdfCoverHeader('MODUL AJAR', payload)}
 }
 
 function sendSseEvent(res: express.Response, event: string, data: unknown) {
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  if (res.writableEnded || res.destroyed) return;
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    // Client socket already closed
+  }
 }
 
 function formatApiError(err: unknown): { status: number; message: string } {
@@ -577,7 +582,7 @@ function formatApiError(err: unknown): { status: number; message: string } {
   if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('API key')) {
     return {
       status: 401,
-      message: 'Kunci API Gemini belum valid atau belum tersedia. Silakan periksa panel Settings > Secrets.',
+      message: 'Kunci API Gemini belum valid atau belum tersedia di server (GEMINI_API_KEY).',
     };
   }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
@@ -618,13 +623,20 @@ function sleep(ms: number): Promise<void> {
 
 type GenerationSpeed = 'cepat' | 'mendalam';
 
+const VERCEL_SOFT_DEADLINE_MS = 45_000;
+
+function createRequestDeadline(): number {
+  return process.env.VERCEL ? Date.now() + VERCEL_SOFT_DEADLINE_MS : Number.POSITIVE_INFINITY;
+}
+
 async function streamSinglePass(
   ai: GoogleGenAI,
   prompt: string,
   emitChunk: (text: string) => void,
   isConnectionClosed: () => boolean,
-  speed: GenerationSpeed = 'cepat'
-): Promise<{ text: string; finishReason: FinishReason | undefined }> {
+  speed: GenerationSpeed = 'cepat',
+  deadlineAt: number = Number.POSITIVE_INFINITY
+): Promise<{ text: string; finishReason: FinishReason | undefined; stoppedByBudget: boolean }> {
   const attempts: {
     model: string;
     thinkingLevel: ThinkingLevel | null;
@@ -646,10 +658,20 @@ async function streamSinglePass(
   let recoveredPrefix = '';
 
   for (const attempt of attempts) {
-    if (isConnectionClosed()) return { text: recoveredPrefix, finishReason: undefined };
+    if (isConnectionClosed()) {
+      return { text: recoveredPrefix, finishReason: undefined, stoppedByBudget: false };
+    }
+    if (Date.now() >= deadlineAt) {
+      return { text: recoveredPrefix, finishReason: FinishReason.MAX_TOKENS, stoppedByBudget: true };
+    }
     if (attempt.delayMs > 0) {
       await sleep(attempt.delayMs);
-      if (isConnectionClosed()) return { text: recoveredPrefix, finishReason: undefined };
+      if (isConnectionClosed()) {
+        return { text: recoveredPrefix, finishReason: undefined, stoppedByBudget: false };
+      }
+      if (Date.now() >= deadlineAt) {
+        return { text: recoveredPrefix, finishReason: FinishReason.MAX_TOKENS, stoppedByBudget: true };
+      }
     }
 
     let passText = '';
@@ -676,7 +698,11 @@ async function streamSinglePass(
 
       for await (const chunk of stream) {
         if (isConnectionClosed()) {
-          return { text: recoveredPrefix + passText, finishReason: lastFinishReason };
+          return {
+            text: recoveredPrefix + passText,
+            finishReason: lastFinishReason,
+            stoppedByBudget: false,
+          };
         }
         const candidateReason = chunk.candidates?.[0]?.finishReason;
         if (candidateReason) {
@@ -687,9 +713,20 @@ async function streamSinglePass(
           passText += text;
           emitChunk(text);
         }
+        if (Date.now() >= deadlineAt) {
+          return {
+            text: recoveredPrefix + passText,
+            finishReason: FinishReason.MAX_TOKENS,
+            stoppedByBudget: true,
+          };
+        }
       }
 
-      return { text: recoveredPrefix + passText, finishReason: lastFinishReason };
+      return {
+        text: recoveredPrefix + passText,
+        finishReason: lastFinishReason,
+        stoppedByBudget: false,
+      };
     } catch (err) {
       lastError = err;
       if (passText.length > 0) {
@@ -714,24 +751,36 @@ async function streamWithAutoContinue(
   emitChunk: (text: string) => void,
   isConnectionClosed: () => boolean,
   maxContinuations = 3,
-  speed: GenerationSpeed = 'cepat'
-): Promise<string> {
+  speed: GenerationSpeed = 'cepat',
+  deadlineAt: number = Number.POSITIVE_INFINITY
+): Promise<{ text: string; stoppedByBudget: boolean }> {
   let fullText = '';
   let currentPrompt = initialPrompt;
+  let stoppedByBudget = false;
 
   for (let pass = 0; pass <= maxContinuations; pass++) {
     if (isConnectionClosed()) break;
+    if (Date.now() >= deadlineAt) {
+      stoppedByBudget = true;
+      break;
+    }
 
-    const { text, finishReason } = await streamSinglePass(
+    const result = await streamSinglePass(
       ai,
       currentPrompt,
       emitChunk,
       isConnectionClosed,
-      speed
+      speed,
+      deadlineAt
     );
-    fullText += text;
+    fullText += result.text;
 
-    if (finishReason !== FinishReason.MAX_TOKENS || isConnectionClosed()) {
+    if (result.stoppedByBudget) {
+      stoppedByBudget = true;
+      break;
+    }
+
+    if (result.finishReason !== FinishReason.MAX_TOKENS || isConnectionClosed()) {
       break;
     }
 
@@ -741,7 +790,7 @@ async function streamWithAutoContinue(
 ${tailSnippet}`;
   }
 
-  return fullText;
+  return { text: fullText, stoppedByBudget };
 }
 
 function hasSignatureBlock(markdown: string): boolean {
@@ -749,7 +798,7 @@ function hasSignatureBlock(markdown: string): boolean {
   return /\|\s*[^|\n]*kepala sekolah[^|\n]*\|/.test(tail);
 }
 
-function setupSseStream(res: express.Response): { isClosed: () => boolean; stopKeepAlive: () => void } {
+function setupSseStream(req: express.Request, res: express.Response): { isClosed: () => boolean; stopKeepAlive: () => void } {
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -757,18 +806,27 @@ function setupSseStream(res: express.Response): { isClosed: () => boolean; stopK
   res.flushHeaders?.();
 
   let connectionClosed = false;
-  res.on('close', () => {
+  req.on('aborted', () => {
     connectionClosed = true;
+  });
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      connectionClosed = true;
+    }
   });
 
   const keepAliveTimer = setInterval(() => {
-    if (!connectionClosed) {
-      res.write(': keepalive\n\n');
+    if (!connectionClosed && !res.writableEnded && !res.destroyed) {
+      try {
+        res.write(': keepalive\n\n');
+      } catch {
+        connectionClosed = true;
+      }
     }
   }, 10000);
 
   return {
-    isClosed: () => connectionClosed,
+    isClosed: () => connectionClosed || res.writableEnded || res.destroyed,
     stopKeepAlive: () => clearInterval(keepAliveTimer),
   };
 }
@@ -806,7 +864,8 @@ app.post('/api/generate', async (req, res) => {
     return;
   }
 
-  const { isClosed, stopKeepAlive } = setupSseStream(res);
+  const { isClosed, stopKeepAlive } = setupSseStream(req, res);
+  const deadlineAt = createRequestDeadline();
 
   const speed: GenerationSpeed = payload?.generationSpeed === 'mendalam' ? 'mendalam' : 'cepat';
   const emitToRes = (text: string) => sendSseEvent(res, 'chunk', { text });
@@ -820,6 +879,7 @@ app.post('/api/generate', async (req, res) => {
       emitToRes(header);
 
       const components = payload.jenisPerangkat || [];
+      let anyStoppedByBudget = false;
       const tasks = components.map((compId, index) => {
         let buffered = '';
         let liveSink: ((t: string) => void) | null = null;
@@ -838,11 +898,17 @@ app.post('/api/generate', async (req, res) => {
           },
           isClosed,
           2,
-          speed
-        ).catch((err) => {
-          caughtError = err;
-          return '';
-        });
+          speed,
+          deadlineAt
+        )
+          .then((resOut) => {
+            if (resOut.stoppedByBudget) anyStoppedByBudget = true;
+            return resOut.text;
+          })
+          .catch((err) => {
+            caughtError = err;
+            return '';
+          });
 
         return {
           attachAndFlush: async () => {
@@ -861,7 +927,7 @@ app.post('/api/generate', async (req, res) => {
       });
 
       for (let i = 0; i < tasks.length; i++) {
-        if (isClosed()) break;
+        if (isClosed() || anyStoppedByBudget) break;
         if (i > 0) {
           emitToRes('\n\n---\n\n');
         }
@@ -869,19 +935,35 @@ app.post('/api/generate', async (req, res) => {
       }
 
       if (!isClosed()) {
-        emitToRes(buildSignatureBlock(payload));
-        sendSseEvent(res, 'done', { ok: true });
+        if (anyStoppedByBudget) {
+          sendSseEvent(res, 'partial', { reason: 'time_budget' });
+        } else {
+          emitToRes(buildSignatureBlock(payload));
+          sendSseEvent(res, 'done', { ok: true });
+        }
         res.end();
       }
     } else {
       const prompt = buildPromptByMenu(payload);
-      const generated = await streamWithAutoContinue(ai, prompt, emitToRes, isClosed, 3, speed);
+      const { text: generated, stoppedByBudget } = await streamWithAutoContinue(
+        ai,
+        prompt,
+        emitToRes,
+        isClosed,
+        3,
+        speed,
+        deadlineAt
+      );
 
       if (!isClosed()) {
-        if (generated.trim() && !hasSignatureBlock(generated)) {
-          emitToRes(buildSignatureBlock(payload));
+        if (stoppedByBudget) {
+          sendSseEvent(res, 'partial', { reason: 'time_budget' });
+        } else {
+          if (generated.trim() && !hasSignatureBlock(generated)) {
+            emitToRes(buildSignatureBlock(payload));
+          }
+          sendSseEvent(res, 'done', { ok: true });
         }
-        sendSseEvent(res, 'done', { ok: true });
         res.end();
       }
     }
@@ -907,7 +989,8 @@ app.post('/api/continue', async (req, res) => {
     return;
   }
 
-  const { isClosed, stopKeepAlive } = setupSseStream(res);
+  const { isClosed, stopKeepAlive } = setupSseStream(req, res);
+  const deadlineAt = createRequestDeadline();
   const speed: GenerationSpeed = formData?.generationSpeed === 'mendalam' ? 'mendalam' : 'cepat';
   const emitToRes = (text: string) => sendSseEvent(res, 'chunk', { text });
 
@@ -924,14 +1007,26 @@ ${signatureGuide ? `\nPastikan di bagian paling akhir menyertakan: ${signatureGu
 ### POTONGAN AKHIR DOKUMEN SAAT INI:
 ${tailSnippet}`;
 
-    const continuation = await streamWithAutoContinue(ai, prompt, emitToRes, isClosed, 2, speed);
+    const { text: continuation, stoppedByBudget } = await streamWithAutoContinue(
+      ai,
+      prompt,
+      emitToRes,
+      isClosed,
+      2,
+      speed,
+      deadlineAt
+    );
 
     if (!isClosed()) {
-      const combinedTail = (currentContent + continuation).slice(-1200);
-      if (formData && !hasSignatureBlock(combinedTail)) {
-        emitToRes(buildSignatureBlock(formData));
+      if (stoppedByBudget) {
+        sendSseEvent(res, 'partial', { reason: 'time_budget' });
+      } else {
+        const combinedTail = (currentContent + continuation).slice(-1200);
+        if (formData && !hasSignatureBlock(combinedTail)) {
+          emitToRes(buildSignatureBlock(formData));
+        }
+        sendSseEvent(res, 'done', { ok: true });
       }
-      sendSseEvent(res, 'done', { ok: true });
       res.end();
     }
   } catch (err) {
@@ -957,7 +1052,8 @@ app.post('/api/refine', async (req, res) => {
     return;
   }
 
-  const { isClosed, stopKeepAlive } = setupSseStream(res);
+  const { isClosed, stopKeepAlive } = setupSseStream(req, res);
+  const deadlineAt = createRequestDeadline();
   const speed: GenerationSpeed = formData?.generationSpeed === 'mendalam' ? 'mendalam' : 'cepat';
   const emitToRes = (text: string) => sendSseEvent(res, 'chunk', { text });
 
@@ -983,13 +1079,25 @@ ${instruction}
 ### DOKUMEN SAAT INI:
 ${currentContent}`;
 
-    const refined = await streamWithAutoContinue(ai, prompt, emitToRes, isClosed, 3, speed);
+    const { text: refined, stoppedByBudget } = await streamWithAutoContinue(
+      ai,
+      prompt,
+      emitToRes,
+      isClosed,
+      3,
+      speed,
+      deadlineAt
+    );
 
     if (!isClosed()) {
-      if (formData && refined.trim() && !hasSignatureBlock(refined)) {
-        emitToRes(buildSignatureBlock(formData));
+      if (stoppedByBudget) {
+        sendSseEvent(res, 'partial', { reason: 'time_budget' });
+      } else {
+        if (formData && refined.trim() && !hasSignatureBlock(refined)) {
+          emitToRes(buildSignatureBlock(formData));
+        }
+        sendSseEvent(res, 'done', { ok: true });
       }
-      sendSseEvent(res, 'done', { ok: true });
       res.end();
     }
   } catch (err) {

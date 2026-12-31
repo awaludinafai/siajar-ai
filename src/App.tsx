@@ -11,9 +11,12 @@ import {
   auth,
   checkIsUserAdmin,
   classifyAuthError,
+  clearPendingLoginMode,
+  consumeGoogleRedirectResult,
   CREATOR_ADMIN_EMAIL,
   DEFAULT_APP_CONFIG,
   deleteUserDocument,
+  getPendingLoginMode,
   loadGlobalAppConfig,
   loadUserDocuments,
   loadUserProfile,
@@ -21,7 +24,9 @@ import {
   saveUserDocument,
   saveUserProfile,
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
   signOutFirebase,
+  USE_REDIRECT_AUTH,
 } from './firebase';
 import { AppGlobalConfig, GeneratorFormData, MenuSectionId, SavedDocument } from './types';
 import { downloadAsWordDoc } from './utils/exportDoc';
@@ -255,6 +260,43 @@ export default function App() {
     });
   }, []);
 
+  // Handle Google redirect sign-in result on standalone production domain
+  useEffect(() => {
+    if (!USE_REDIRECT_AUTH) return;
+    let isMounted = true;
+    void consumeGoogleRedirectResult()
+      .then(async ({ user, pendingMode }) => {
+        if (!isMounted || !user) return;
+        if (pendingMode === 'admin') {
+          const adminOk = await checkIsUserAdmin(user);
+          if (!isMounted) return;
+          setIsAdmin(adminOk);
+          if (adminOk) {
+            setLoginError(null);
+            setLoginErrorCode(null);
+            setLoginModalOpen(false);
+            setActiveView('admin');
+          } else {
+            setLoginModalMode('admin');
+            setLoginModalOpen(true);
+            setLoginError(
+              `Akun ${user.email || ''} berhasil login sebagai pengguna biasa, namun bukan akun Admin Pembuat (awaludinfadilah309@gmail.com).`
+            );
+          }
+        }
+      })
+      .catch((err) => {
+        if (!isMounted) return;
+        clearPendingLoginMode();
+        const detail = classifyAuthError(err);
+        setLoginError(detail.message);
+        setLoginErrorCode(detail.code);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
   // Auth listener & strictly isolated per-UID Cloud hydration
   useEffect(() => {
     let isMounted = true;
@@ -278,16 +320,18 @@ export default function App() {
       }
 
       const uid = user.uid;
+      const pendingMode = getPendingLoginMode();
       setLoginError(null);
       setLoginErrorCode(null);
       // If popup handshake stalled but Firebase actually signed the user in, release modal immediately
-      if (loginModalModeRef.current === 'user') {
+      if (loginModalModeRef.current === 'user' && pendingMode !== 'admin') {
         loginInFlightRef.current = false;
         setLoginModalOpen(false);
       } else if (
         user.emailVerified &&
         user.email?.toLowerCase() === CREATOR_ADMIN_EMAIL.toLowerCase()
       ) {
+        clearPendingLoginMode();
         loginInFlightRef.current = false;
         setIsAdmin(true);
         setLoginModalOpen(false);
@@ -407,17 +451,19 @@ export default function App() {
 
   const handleGoogleLogin = async (mode: LoginMode) => {
     if (loginInFlightRef.current) return;
-    // Fast-path: if already authenticated as a verified admin, skip spawning a popup
-    if (mode === 'admin' && auth.currentUser?.emailVerified) {
-      const alreadyAdmin = await checkIsUserAdmin(auth.currentUser);
-      if (alreadyAdmin) {
-        setIsAdmin(true);
-        setLoginError(null);
-        setLoginErrorCode(null);
-        setLoginModalOpen(false);
-        setActiveView('admin');
-        return;
-      }
+    // Fast-path: synchronous check only so we never break the browser's user-gesture token before signInWithPopup
+    if (
+      mode === 'admin' &&
+      auth.currentUser?.emailVerified &&
+      (isAdmin ||
+        auth.currentUser.email?.toLowerCase() === CREATOR_ADMIN_EMAIL.toLowerCase())
+    ) {
+      setIsAdmin(true);
+      setLoginError(null);
+      setLoginErrorCode(null);
+      setLoginModalOpen(false);
+      setActiveView('admin');
+      return;
     }
 
     loginInFlightRef.current = true;
@@ -425,6 +471,10 @@ export default function App() {
     setLoginError(null);
     setLoginErrorCode(null);
     try {
+      if (USE_REDIRECT_AUTH) {
+        await signInWithGoogleRedirect(mode);
+        return;
+      }
       const user = await signInWithGooglePopup();
       if (attemptId !== loginAttemptIdRef.current) return;
 
@@ -584,6 +634,7 @@ export default function App() {
     let buffer = '';
     let accumulated = '';
     let receivedDone = false;
+    let receivedPartial = false;
     let lastEmitAt = 0;
     let pendingTimer: number | null = null;
 
@@ -630,6 +681,9 @@ export default function App() {
           } else if (eventName === 'done') {
             receivedDone = true;
             flushUi(true);
+          } else if (eventName === 'partial') {
+            receivedPartial = true;
+            flushUi(true);
           } else if (eventName === 'error') {
             if (pendingTimer !== null) {
               window.clearTimeout(pendingTimer);
@@ -669,6 +723,101 @@ export default function App() {
     }
 
     if (!receivedDone) {
+      // Automatically continue seamless generation if Vercel hit its serverless time budget
+      // or closed the SSE stream after sending partial output
+      const bodyObj = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
+      const existingBase =
+        url === '/api/continue' && typeof bodyObj.currentContent === 'string'
+          ? bodyObj.currentContent
+          : '';
+      const combinedSoFar = existingBase + accumulated;
+      const canAutoResume =
+        accumulated.trim().length > 0 &&
+        (receivedPartial || url !== '/api/continue') &&
+        !controller.signal.aborted;
+
+      if (canAutoResume) {
+        let totalAdded = accumulated;
+        let currentFull = combinedSoFar;
+        let finished = false;
+        const maxAutoResumes = 4;
+
+        for (let resumeAttempt = 0; resumeAttempt < maxAutoResumes; resumeAttempt++) {
+          if (controller.signal.aborted) break;
+          const resCont = await fetch('/api/continue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              currentContent: currentFull,
+              formData: bodyObj.formData || bodyObj,
+            }),
+            signal: controller.signal,
+          });
+          if (!resCont.ok || !resCont.body) break;
+
+          const contReader = resCont.body.getReader();
+          const contDecoder = new TextDecoder('utf-8');
+          let contBuffer = '';
+          let contAdded = '';
+          let contDone = false;
+
+          const processContBlocks = (blocks: string[]) => {
+            for (const block of blocks) {
+              if (!block.trim()) continue;
+              const lines = block.split('\n');
+              let eventName = 'message';
+              let dataStr = '';
+              for (const line of lines) {
+                if (line.startsWith('event:')) eventName = line.slice(6).trim();
+                else if (line.startsWith('data:')) dataStr += line.slice(5).trim();
+              }
+              if (!dataStr) continue;
+              try {
+                const parsed = JSON.parse(dataStr);
+                if (eventName === 'chunk' && typeof parsed.text === 'string') {
+                  contAdded += parsed.text;
+                  accumulated = totalAdded + contAdded;
+                  flushUi(false);
+                } else if (eventName === 'done') {
+                  contDone = true;
+                  flushUi(true);
+                } else if (eventName === 'error') {
+                  throw new Error(parsed.message || 'Gagal melanjutkan dokumen.');
+                }
+              } catch (parseErr) {
+                if (eventName === 'error') throw parseErr;
+              }
+            }
+          };
+
+          while (true) {
+            const { value, done } = await contReader.read();
+            if (done) {
+              contBuffer += contDecoder.decode();
+              if (contBuffer.trim()) processContBlocks(contBuffer.split('\n\n'));
+              flushUi(true);
+              break;
+            }
+            contBuffer += contDecoder.decode(value, { stream: true });
+            const blocks = contBuffer.split('\n\n');
+            contBuffer = blocks.pop() || '';
+            processContBlocks(blocks);
+          }
+
+          if (contAdded.length === 0) break;
+          totalAdded += contAdded;
+          currentFull += contAdded;
+          if (contDone) {
+            finished = true;
+            break;
+          }
+        }
+
+        if (finished) {
+          return totalAdded;
+        }
+      }
+
       throw new Error(
         'Aliran respons terputus sebelum dokumen selesai tuntas. Klik "Lanjutkan Dokumen" untuk meneruskan dari bagian terakhir.'
       );
