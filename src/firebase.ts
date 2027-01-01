@@ -639,13 +639,19 @@ export async function loadUserDocumentsForAdmin(uid: string): Promise<SavedDocum
 
 export async function loadUserProfile(
   user: User
-): Promise<{ formPatch: Partial<GeneratorFormData> } | null> {
+): Promise<{
+  email: string;
+  displayName: string;
+  formPatch: Partial<GeneratorFormData>;
+} | null> {
   const path = `users/${user.uid}`;
   try {
     const snap = await getDoc(doc(db, 'users', user.uid));
     if (!snap.exists()) return null;
     const d = snap.data();
     return {
+      email: typeof d.email === 'string' ? d.email : '',
+      displayName: typeof d.displayName === 'string' ? d.displayName : '',
       formPatch: {
         satuanPendidikan: typeof d.satuanPendidikan === 'string' ? d.satuanPendidikan : '',
         namaGuru: typeof d.namaGuru === 'string' ? d.namaGuru : '',

@@ -354,8 +354,8 @@ export default function App() {
       setSavedState({ ownerKey: uid, items: loadSavedDocumentsFor(uid) });
 
       try {
-        // Run admin check, profile, and documents in parallel for fast startup
-        const [adminStatus, profileRes, cloudDocs] = await Promise.all([
+        // Run admin check, profile, and documents independently so one failure never blocks user registration
+        const [adminResult, profileResult, docsResult] = await Promise.allSettled([
           checkIsUserAdmin(user),
           loadUserProfile(user),
           loadUserDocuments(uid),
@@ -363,7 +363,12 @@ export default function App() {
 
         if (!isMounted || auth.currentUser?.uid !== uid) return;
 
+        const adminStatus = adminResult.status === 'fulfilled' ? adminResult.value : false;
         setIsAdmin(adminStatus);
+
+        const profileRes = profileResult.status === 'fulfilled' ? profileResult.value : null;
+        const profileReadFailed = profileResult.status === 'rejected';
+        const cloudDocs = docsResult.status === 'fulfilled' ? docsResult.value : null;
 
         if (profileRes) {
           const merged: GeneratorFormData = {
@@ -377,21 +382,59 @@ export default function App() {
           lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(merged));
           persistLocalFormData(uid, merged);
           setFormData(merged);
+
+          // Backfill email or displayName if missing on existing record so it appears cleanly in Admin Panel
+          const needsIdentityBackfill =
+            (!profileRes.email && Boolean(user.email)) ||
+            (!profileRes.displayName && Boolean(user.displayName || merged.namaGuru));
+          if (needsIdentityBackfill) {
+            try {
+              await saveUserProfile(user, merged);
+              setProfileSaveError(null);
+            } catch (err) {
+              console.error('Auto-backfill profil pengguna gagal:', err);
+            }
+          }
         } else {
           const initialized: GeneratorFormData = {
-            ...DEFAULT_FORM_DATA,
-            tahunAjaran: appConfig.defaultTahunAjaran || DEFAULT_FORM_DATA.tahunAjaran,
-            semester: appConfig.defaultSemester || DEFAULT_FORM_DATA.semester,
-            namaGuru: user.displayName || '',
+            ...cachedProfile,
+            tahunAjaran:
+              cachedProfile.tahunAjaran ||
+              appConfig.defaultTahunAjaran ||
+              DEFAULT_FORM_DATA.tahunAjaran,
+            semester:
+              cachedProfile.semester ||
+              appConfig.defaultSemester ||
+              DEFAULT_FORM_DATA.semester,
+            namaGuru: cachedProfile.namaGuru?.trim() || user.displayName || '',
           };
-          lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(initialized));
           persistLocalFormData(uid, initialized);
           setFormData(initialized);
-          void saveUserProfile(user, initialized).catch(() => {});
+
+          // Only attempt auto-registration create when we didn't get a hard read error on an existing doc,
+          // and still attempt registration so every Google login appears in Admin Panel.
+          try {
+            await saveUserProfile(user, initialized);
+            lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(initialized));
+            setProfileSaveError(null);
+          } catch (err) {
+            lastSyncedProfileJsonRef.current = '';
+            const rawMsg = err instanceof Error ? err.message : String(err);
+            console.error('Registrasi otomatis akun ke Firestore gagal:', rawMsg);
+            if (rawMsg.includes('permission') || rawMsg.includes('Missing or insufficient')) {
+              setProfileSaveError(
+                'Akun belum tercatat di Cloud karena izin Firestore ditolak. Pastikan firestore.rules sudah di-Publish di proyek siajar-ai.'
+              );
+            } else if (!profileReadFailed) {
+              setProfileSaveError('Gagal mendaftarkan akun ke Cloud Firestore. Coba klik Simpan Pengaturan.');
+            }
+          }
         }
 
         // Authoritative cloud list strictly owned by THIS uid (never merge guest/other-account local docs)
-        setSavedState({ ownerKey: uid, items: cloudDocs });
+        if (cloudDocs !== null) {
+          setSavedState({ ownerKey: uid, items: cloudDocs });
+        }
         cloudHydratedRef.current = true;
       } catch {
         if (isMounted && auth.currentUser?.uid === uid) {
