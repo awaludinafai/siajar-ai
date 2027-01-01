@@ -15,6 +15,7 @@ interface TopBarProps {
   userEmail: string | null;
   userDisplayName: string | null;
   isAdmin: boolean;
+  isOwnerAdmin?: boolean;
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -31,6 +32,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   userEmail,
   userDisplayName,
   isAdmin,
+  isOwnerAdmin = false,
 }) => {
   const displayName =
     namaGuru.trim() || userDisplayName?.trim() || 'Akun Guru';
@@ -82,7 +84,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             <Shield className="w-3.5 h-3.5 text-emerald-300" />
-            <span className="hidden sm:inline">Admin Pembuat</span>
+            <span className="hidden sm:inline">{isOwnerAdmin ? 'Admin Pembuat' : 'Panel Admin'}</span>
           </button>
         ) : (
           <button

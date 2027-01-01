@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -15,7 +15,6 @@ import {
   Filter,
   Layers,
   ListChecks,
-  LogIn,
   Megaphone,
   Save,
   Shield,
@@ -48,6 +47,7 @@ interface DashboardViewProps {
   onSaveProfileNow: () => Promise<void>;
   isSavingProfile: boolean;
   profileSavedNotice: boolean;
+  profileSaveError?: string | null;
   savedDocuments: SavedDocument[];
   completedMenus: Record<MenuSectionId, boolean>;
   onSelectMenu: (menuId: MenuSectionId) => void;
@@ -67,6 +67,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onSaveProfileNow,
   isSavingProfile,
   profileSavedNotice,
+  profileSaveError = null,
   savedDocuments,
   completedMenus,
   onSelectMenu,
@@ -93,6 +94,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [useCustomSubject, setUseCustomSubject] = useState<boolean>(
     () => !isPresetSubject && formData.mataPelajaran !== ''
   );
+
+  useEffect(() => {
+    if (formData.mataPelajaran !== '') {
+      setUseCustomSubject(!currentJenjang.subjects.includes(formData.mataPelajaran));
+    }
+  }, [formData.jenjang, formData.mataPelajaran, currentJenjang.subjects]);
 
   const mingguEfektif = Math.max(
     1,
@@ -197,20 +204,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <Calendar className="w-3.5 h-3.5" />
               TA {formData.tahunAjaran} · Semester {formData.semester}
             </span>
-            {userEmail ? (
+            {userEmail && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
                 <Cloud className="w-3.5 h-3.5" />
                 Cloud: {userEmail}
               </span>
-            ) : (
-              <button
-                type="button"
-                onClick={() => onOpenLogin('user')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-800 text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                Mode Lokal · Login Cloud
-              </button>
             )}
             {isAdmin ? (
               <button
@@ -252,7 +250,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <span>Pengaturan Cepat Konteks Kurikulum, Mapel & Kelas</span>
           </div>
           <div className="flex items-center gap-2">
-            {profileSavedNotice && (
+            {profileSaveError && (
+              <span className="text-xs font-semibold text-rose-700">{profileSaveError}</span>
+            )}
+            {profileSavedNotice && !profileSaveError && (
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
                 <CheckCircle2 className="w-3.5 h-3.5" />
                 Perubahan tersimpan
@@ -636,9 +637,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-blue-200/70">
               <span className="text-[11px] text-slate-600">
-                {userEmail
-                  ? 'Perubahan otomatis disimpan ke Cloud Firestore akun Anda.'
-                  : 'Perubahan tersimpan di browser ini. Login akun Google agar sinkron antar perangkat.'}
+                {profileSaveError ? (
+                  <span className="text-rose-700 font-medium">{profileSaveError}</span>
+                ) : (
+                  'Perubahan otomatis disimpan ke Cloud Firestore akun Anda.'
+                )}
               </span>
               <button
                 type="button"
@@ -660,7 +663,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           <div className="lg:col-span-2 flex justify-start lg:justify-center">
             <div className="w-20 h-20 rounded-xl border border-slate-200 bg-slate-50 flex flex-col items-center justify-center text-[#0b5ed7] shadow-xs">
               <BookOpen className="w-8 h-8" />
-              <span className="text-[10px] font-bold mt-1 text-slate-700">SiAjar AI</span>
+              <span className="text-[10px] font-bold mt-1 text-slate-700 text-center px-1 leading-tight">
+                {appConfig.appName}
+              </span>
             </div>
           </div>
 
@@ -695,10 +700,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           {/* Right Info Column */}
           <div className="lg:col-span-5 grid grid-cols-[130px_1fr] gap-y-2.5 gap-x-2 text-xs sm:text-[13px]">
             <span className="text-slate-500">Pembuat Aplikasi</span>
-            <span className="font-bold text-slate-900">: Awaludin Fadilah</span>
+            <span className="font-bold text-slate-900">: {appConfig.creatorName}</span>
 
             <span className="text-slate-500">Badan Usaha</span>
-            <span className="font-semibold text-[#0b5ed7]">: Afweb Teknologi</span>
+            <span className="font-semibold text-[#0b5ed7]">: {appConfig.businessName}</span>
 
             <span className="text-slate-500">Semester / TA</span>
             <span className="text-slate-800 font-mono tabular-nums">
@@ -805,7 +810,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onChange={(e) =>
                     onChangeFormData({
                       ...formData,
-                      jpPerMinggu: Math.max(1, Number(e.target.value) || 2),
+                      jpPerMinggu: Math.min(40, Math.max(1, Number(e.target.value) || 2)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono tabular-nums text-slate-900 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
@@ -825,7 +830,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onChange={(e) =>
                     onChangeFormData({
                       ...formData,
-                      jumlahMingguSemester: Math.max(10, Number(e.target.value) || 20),
+                      jumlahMingguSemester: Math.min(30, Math.max(10, Number(e.target.value) || 20)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono tabular-nums text-slate-900 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
@@ -845,7 +850,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onChange={(e) =>
                     onChangeFormData({
                       ...formData,
-                      mingguTidakEfektif: Math.max(0, Number(e.target.value) || 0),
+                      mingguTidakEfektif: Math.min(15, Math.max(0, Number(e.target.value) || 0)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono tabular-nums text-slate-900 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
@@ -887,7 +892,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   onChange={(e) =>
                     onChangeFormData({
                       ...formData,
-                      menitPerJp: Math.max(15, Number(e.target.value) || 40),
+                      menitPerJp: Math.min(120, Math.max(15, Number(e.target.value) || 40)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono tabular-nums text-slate-900 focus:border-[#0b5ed7] focus:outline-none focus:ring-1 focus:ring-[#0b5ed7]"
@@ -1127,7 +1132,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         )}
       </section>
 
-      {/* Tabel Rekapitulasi 7 Menu Perangkat Kurikulum */}
+      {/* Tabel Rekapitulasi 8 Menu Perangkat Kurikulum */}
       <section className="bg-white border border-slate-200/90 rounded-xl shadow-xs p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">

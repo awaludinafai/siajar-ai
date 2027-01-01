@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2, RotateCcw, Square } from 'lucide-react';
 import {
   DEVICE_TYPES,
@@ -43,6 +43,12 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
   const [useCustomSubject, setUseCustomSubject] = useState<boolean>(
     !isPresetSubject && formData.mataPelajaran !== ''
   );
+
+  useEffect(() => {
+    if (formData.mataPelajaran !== '') {
+      setUseCustomSubject(!currentJenjang.subjects.includes(formData.mataPelajaran));
+    }
+  }, [formData.jenjang, formData.mataPelajaran, currentJenjang.subjects]);
 
   const handleJenjangChange = (jenjangId: JenjangId) => {
     const nextJenjang = JENJANG_OPTIONS.find((j) => j.id === jenjangId) || JENJANG_OPTIONS[0];
@@ -388,12 +394,12 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                   id="jumlahMingguSemester"
                   type="number"
                   min={10}
-                  max={28}
+                  max={30}
                   value={formData.jumlahMingguSemester}
                   onChange={(e) =>
                     onChange({
                       ...formData,
-                      jumlahMingguSemester: Math.max(10, Number(e.target.value) || 18),
+                      jumlahMingguSemester: Math.min(30, Math.max(10, Number(e.target.value) || 18)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
@@ -408,12 +414,12 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                   id="mingguTidakEfektif"
                   type="number"
                   min={0}
-                  max={12}
+                  max={15}
                   value={formData.mingguTidakEfektif}
                   onChange={(e) =>
                     onChange({
                       ...formData,
-                      mingguTidakEfektif: Math.max(0, Number(e.target.value) || 0),
+                      mingguTidakEfektif: Math.min(15, Math.max(0, Number(e.target.value) || 0)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
@@ -428,12 +434,12 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                   id="jpPerMinggu"
                   type="number"
                   min={1}
-                  max={20}
+                  max={40}
                   value={formData.jpPerMinggu}
                   onChange={(e) =>
                     onChange({
                       ...formData,
-                      jpPerMinggu: Math.max(1, Number(e.target.value) || 2),
+                      jpPerMinggu: Math.min(40, Math.max(1, Number(e.target.value) || 2)),
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
@@ -495,11 +501,14 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
                   id="menitPerJp"
                   type="number"
                   min={15}
-                  max={60}
+                  max={120}
                   step={5}
                   value={formData.menitPerJp}
                   onChange={(e) =>
-                    onChange({ ...formData, menitPerJp: Math.max(15, Number(e.target.value) || 35) })
+                    onChange({
+                      ...formData,
+                      menitPerJp: Math.min(120, Math.max(15, Number(e.target.value) || 35)),
+                    })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm font-mono tabular-nums text-slate-900 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
                 />
@@ -558,7 +567,9 @@ export const GeneratorSidebar: React.FC<GeneratorSidebarProps> = ({
               <label htmlFor="cpAtauTopik" className="text-xs font-bold text-slate-900">
                 Capaian Pembelajaran (CP) / Topik Materi
               </label>
-              <span className="text-[11px] text-rose-600 font-medium">Wajib</span>
+              <span className="text-[11px] text-rose-600 font-medium">
+                {showMateriListField ? 'Wajib (atau isi Daftar Materi)' : 'Wajib'}
+              </span>
             </div>
             <textarea
               id="cpAtauTopik"

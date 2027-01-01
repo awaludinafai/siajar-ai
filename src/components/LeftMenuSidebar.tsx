@@ -42,6 +42,10 @@ interface LeftMenuSidebarProps {
   onCloseMobile: () => void;
   isAuthenticated: boolean;
   isAdmin: boolean;
+  isOwnerAdmin?: boolean;
+  appName?: string;
+  businessName?: string;
+  creatorName?: string;
   onOpenLogin: (mode?: 'user' | 'admin') => void;
   onLogout: () => void;
 }
@@ -70,6 +74,10 @@ export const LeftMenuSidebar: React.FC<LeftMenuSidebarProps> = ({
   onCloseMobile,
   isAuthenticated,
   isAdmin,
+  isOwnerAdmin = false,
+  appName = 'SiAjar AI',
+  businessName = 'Afweb Teknologi',
+  creatorName = 'Awaludin Fadilah',
   onOpenLogin,
   onLogout,
 }) => {
@@ -93,7 +101,7 @@ export const LeftMenuSidebar: React.FC<LeftMenuSidebarProps> = ({
               className="text-base font-extrabold tracking-tight text-slate-900 leading-none"
               style={{ fontFamily: 'var(--font-display)' }}
             >
-              SiAjar AI
+              {appName}
             </div>
             <div className="text-[10px] font-semibold text-[#0b5ed7] mt-1 tracking-wide">
               Kurikulum Nasional
@@ -259,7 +267,7 @@ export const LeftMenuSidebar: React.FC<LeftMenuSidebarProps> = ({
           </span>
           {isAdmin && (
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-400/25 text-emerald-200">
-              Pembuat
+              {isOwnerAdmin ? 'Pembuat' : 'Admin'}
             </span>
           )}
         </button>
@@ -298,8 +306,8 @@ export const LeftMenuSidebar: React.FC<LeftMenuSidebarProps> = ({
 
       {/* Bottom Creator Attribution */}
       <div className="p-3.5 border-t border-white/15 bg-[#0951bd] text-[11px] text-blue-100/90 shrink-0">
-        <div className="font-semibold text-white">Afweb Teknologi</div>
-        <div className="text-blue-100/80">Awaludin Fadilah</div>
+        <div className="font-semibold text-white">{businessName}</div>
+        <div className="text-blue-100/80">{creatorName}</div>
       </div>
     </div>
   );

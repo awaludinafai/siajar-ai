@@ -140,8 +140,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     try {
       const data = await loadRegisteredUsersForAdmin();
       setStats(data);
-    } catch {
-      setStatsError('Gagal memuat statistik dan daftar pengguna dari Firestore.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('permission') || msg.includes('Missing or insufficient')) {
+        setStatsError(
+          'Akses data pengguna ditolak Firestore. Pastikan isi file firestore.rules sudah di-Publish di Firebase Console proyek siajar-ai (Firestore Database → Rules).'
+        );
+      } else {
+        setStatsError('Gagal memuat statistik dan daftar pengguna dari Firestore.');
+      }
     } finally {
       setLoadingStats(false);
     }
@@ -164,6 +171,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   useEffect(() => {
     if (isAdmin) {
       void fetchStats();
+      void fetchAdmins();
     }
   }, [isAdmin]);
 
@@ -750,48 +758,39 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               <table className="w-full border-collapse text-xs">
                 <thead>
                   <tr className="bg-slate-50 border-y border-slate-200 text-slate-700">
-                    <th className="py-2.5 px-3 text-left font-bold">Satuan Pendidikan</th>
-                    <th className="py-2.5 px-3 text-left font-bold">Guru / Akun</th>
-                    <th className="py-2.5 px-3 text-left font-bold">Jenjang</th>
+                    <th className="py-2.5 px-3 text-left font-bold">Akun</th>
                     <th className="py-2.5 px-3 text-right font-bold">Dokumen</th>
-                    <th className="py-2.5 px-3 text-right font-bold">Aktif Terakhir</th>
-                    <th className="py-2.5 px-3 text-right font-bold">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {topActiveUsers.map((u) => (
-                    <tr key={u.uid} className="hover:bg-slate-50/70">
-                      <td className="py-2.5 px-3 font-semibold text-slate-900">
-                        {u.satuanPendidikan || '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-700">
-                        {u.namaGuru || u.displayName || u.email || '-'}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">{u.jenjang || '-'}</td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0b5ed7]">
-                        {u.documentCount}
-                      </td>
-                      <td className="py-2.5 px-3 text-right text-slate-500 font-mono">
-                        {formatDateId(u.updatedAt)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => void handleInspectUser(u)}
-                          className="inline-flex items-center gap-1 text-[#0b5ed7] hover:underline font-semibold cursor-pointer"
-                        >
-                          <Eye className="w-3.5 h-3.5" />
-                          Detail
-                        </button>
+                  {loadingStats ? (
+                    <tr>
+                      <td colSpan={2} className="py-6 text-center text-slate-500">
+                        Memuat data akun...
                       </td>
                     </tr>
-                  ))}
-                  {topActiveUsers.length === 0 && !loadingStats && (
+                  ) : topActiveUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="py-6 text-center text-slate-500">
+                      <td colSpan={2} className="py-6 text-center text-slate-500">
                         Belum ada pengguna terdaftar.
                       </td>
                     </tr>
+                  ) : (
+                    topActiveUsers.map((u) => (
+                      <tr key={u.uid} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 text-slate-900">
+                          <div className="font-semibold">
+                            {u.displayName || u.namaGuru || u.email || '-'}
+                          </div>
+                          {u.email && (
+                            <div className="text-[11px] text-slate-500 font-mono">{u.email}</div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-[#0b5ed7]">
+                          {u.documentCount}
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>

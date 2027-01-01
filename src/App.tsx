@@ -210,6 +210,7 @@ export default function App() {
   const [loginErrorCode, setLoginErrorCode] = useState<string | null>(null);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
   const [profileSavedNotice, setProfileSavedNotice] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [isRefining, setIsRefining] = useState(false);
@@ -259,6 +260,12 @@ export default function App() {
       persistCachedAppConfig(cfg);
     });
   }, []);
+
+  // Keep browser tab title synced with Admin-configured app name
+  useEffect(() => {
+    const titleName = appConfig.appName.trim() || 'SiAjar AI';
+    document.title = `${titleName} — Generator Perangkat Ajar & Bahan Pembelajaran Kurikulum Nasional`;
+  }, [appConfig.appName]);
 
   // Handle Google redirect sign-in result on standalone production domain
   useEffect(() => {
@@ -373,6 +380,8 @@ export default function App() {
         } else {
           const initialized: GeneratorFormData = {
             ...DEFAULT_FORM_DATA,
+            tahunAjaran: appConfig.defaultTahunAjaran || DEFAULT_FORM_DATA.tahunAjaran,
+            semester: appConfig.defaultSemester || DEFAULT_FORM_DATA.semester,
             namaGuru: user.displayName || '',
           };
           lastSyncedProfileJsonRef.current = JSON.stringify(extractProfileFields(initialized));
@@ -509,12 +518,14 @@ export default function App() {
 
   const handleLogout = async () => {
     if (isGenerating || isRefining) return;
-    // Immediately wipe active view data so no previous account content lingers on screen
+    // Halt cloud sync immediately so wiping local formData never overwrites the user's cloud profile
+    cloudHydratedRef.current = false;
+    lastSyncedProfileJsonRef.current = '';
     setDraftsByMenu(INITIAL_DRAFTS);
     setSavedState({ ownerKey: 'init', items: [] });
     setFormData(DEFAULT_FORM_DATA);
     setActiveOwnerKey('init');
-    lastSyncedProfileJsonRef.current = '';
+    setProfileSaveError(null);
     setIsAdmin(false);
     setActiveView('dashboard');
     await signOutFirebase();
@@ -524,6 +535,7 @@ export default function App() {
 
   const handleSaveProfileNow = async () => {
     setIsSavingProfile(true);
+    setProfileSaveError(null);
     try {
       if (activeOwnerKey && activeOwnerKey !== 'init') {
         persistLocalFormData(activeOwnerKey, formData);
@@ -535,7 +547,9 @@ export default function App() {
       setProfileSavedNotice(true);
       window.setTimeout(() => setProfileSavedNotice(false), 2500);
     } catch {
-      setErrorMessage('Gagal menyimpan profil ke cloud. Perubahan tetap tersimpan secara lokal.');
+      const msg = 'Gagal menyimpan profil ke cloud. Perubahan tetap tersimpan secara lokal.';
+      setProfileSaveError(msg);
+      setErrorMessage(msg);
     } finally {
       setIsSavingProfile(false);
     }
@@ -593,7 +607,7 @@ export default function App() {
     });
 
     if (currentUser) {
-      void saveUserDocument(currentUser, nextDoc, formData).catch(() => {});
+      void saveUserDocument(currentUser, nextDoc, docFormData).catch(() => {});
     }
 
     return id;
@@ -900,6 +914,13 @@ export default function App() {
 
   const handleRefine = async (instruction: string) => {
     if (!content.trim() || isGenerating || isRefining) return;
+    if (appConfig.maintenanceMode && !isAdmin) {
+      setErrorMessage(
+        appConfig.maintenanceMessage ||
+          'Sistem sedang dalam pemeliharaan berkala oleh Admin. Silakan coba kembali beberapa saat lagi.'
+      );
+      return;
+    }
     setErrorMessage(null);
     setIsRefining(true);
     const targetMenu = activeMenu;
@@ -947,12 +968,14 @@ export default function App() {
       if ((err as Error).name !== 'AbortError') {
         setErrorMessage((err as Error).message || 'Gagal menyempurnakan dokumen.');
       }
-      if (!draftsByMenu[targetMenu].content.trim()) {
-        setDraftsByMenu((prev) => ({
-          ...prev,
-          [targetMenu]: { content: previousContent, docId: existingDocId },
-        }));
-      }
+      setDraftsByMenu((prev) =>
+        prev[targetMenu].content.trim()
+          ? prev
+          : {
+              ...prev,
+              [targetMenu]: { content: previousContent, docId: existingDocId },
+            }
+      );
     } finally {
       setIsRefining(false);
       abortRef.current = null;
@@ -961,6 +984,13 @@ export default function App() {
 
   const handleContinue = async () => {
     if (!content.trim() || isGenerating || isRefining) return;
+    if (appConfig.maintenanceMode && !isAdmin) {
+      setErrorMessage(
+        appConfig.maintenanceMessage ||
+          'Sistem sedang dalam pemeliharaan berkala oleh Admin. Silakan coba kembali beberapa saat lagi.'
+      );
+      return;
+    }
     setErrorMessage(null);
     setIsGenerating(true);
     const targetMenu = activeMenu;
@@ -1031,6 +1061,8 @@ export default function App() {
   const handleResetForm = () => {
     setFormData((prev) => ({
       ...DEFAULT_FORM_DATA,
+      tahunAjaran: appConfig.defaultTahunAjaran || DEFAULT_FORM_DATA.tahunAjaran,
+      semester: appConfig.defaultSemester || DEFAULT_FORM_DATA.semester,
       satuanPendidikan: prev.satuanPendidikan,
       namaGuru: prev.namaGuru,
       nipGuru: prev.nipGuru,
@@ -1208,6 +1240,13 @@ export default function App() {
         onCloseMobile={() => setMobileSidebarOpen(false)}
         isAuthenticated={Boolean(currentUser)}
         isAdmin={isAdmin}
+        isOwnerAdmin={
+          Boolean(currentUser?.email) &&
+          currentUser?.email?.toLowerCase() === CREATOR_ADMIN_EMAIL.toLowerCase()
+        }
+        appName={appConfig.appName}
+        businessName={appConfig.businessName}
+        creatorName={appConfig.creatorName}
         onOpenLogin={(mode) => openLoginWithMode(mode || 'user')}
         onLogout={handleLogout}
       />
@@ -1227,6 +1266,10 @@ export default function App() {
           userEmail={currentUser?.email || null}
           userDisplayName={currentUser?.displayName || null}
           isAdmin={isAdmin}
+          isOwnerAdmin={
+            Boolean(currentUser?.email) &&
+            currentUser?.email?.toLowerCase() === CREATOR_ADMIN_EMAIL.toLowerCase()
+          }
         />
 
         {activeView === 'dashboard' && (
@@ -1237,6 +1280,7 @@ export default function App() {
               onSaveProfileNow={handleSaveProfileNow}
               isSavingProfile={isSavingProfile}
               profileSavedNotice={profileSavedNotice}
+              profileSaveError={profileSaveError}
               savedDocuments={savedDocuments}
               completedMenus={completedMenus}
               onSelectMenu={handleSelectMenu}
